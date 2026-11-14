@@ -3,7 +3,7 @@
 
 """The setup script."""
 
-from setuptools import setup
+from setuptools import find_packages, setup
 
 with open('README.rst') as readme_file:
     readme = readme_file.read()
@@ -56,7 +56,7 @@ setup(
     include_package_data=True,
     keywords='tsnetplus, tsnet, water distribution networks, transient simulation, MOC, numba',
     name='tsnetplus',
-    packages=['tsnetplus'],
+    packages=find_packages(include=['tsnetplus', 'tsnetplus.*']),
     setup_requires=setup_requirements,
     test_suite='tests',
     tests_require=test_requirements,
