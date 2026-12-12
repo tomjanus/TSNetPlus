@@ -11,6 +11,7 @@ from tsnetplus.kernels.python import solver as python_solver
 from tsnetplus.kernels.python_original import solver as original_solver
 from tsnetplus.kernels.python.initialize import _calculate_roughness_coefficient
 from tsnetplus.kernels.friction import calibrate_quasi_steady_roughness
+from tsnetplus.kernels.constants import ST_GRAVITY
 
 
 SOLVERS = [python_solver, original_solver]
@@ -192,3 +193,117 @@ def test_zero_initial_flow_without_input_roughness_uses_smooth_fallback():
 
     assert pipe.quasi_steady_roughness_height == 0.0
     assert pipe.quasi_steady_initial_factor == pytest.approx(0.035)
+
+
+def _unsteady_friction(solver, Re, dVdt, dVdx, velocity, wave_speed):
+    if solver is original_solver:
+        return solver.unsteady_friction(
+            Re, dVdt, dVdx, velocity, wave_speed, ST_GRAVITY
+        )
+    return solver.unsteady_friction(Re, dVdt, dVdx, velocity, wave_speed)
+
+
+def _unsteady_increment(solver, dt, dVdt, velocity=0.0, dVdx=0.0):
+    args = (
+        "unsteady",
+        0.03,
+        0.1,
+        velocity,
+        0.0002,
+        dt,
+        dVdt,
+        dVdx,
+        1000.0,
+    )
+    if solver is original_solver:
+        args += (ST_GRAVITY,)
+    return solver.cal_friction(*args)
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("Re", [0.0, 1000.0, 2000.0, 2000.0001, 8000.0])
+def test_iab_uses_correct_coefficient_sign_and_head_gradient_units(solver, Re):
+    if Re <= 2000.0:
+        C_star = 0.00476
+    else:
+        C_star = 7.41 / Re ** math.log10(14.3 / Re**0.05)
+    coefficient = math.sqrt(C_star) / 2.0
+    expected_gradient = coefficient / (2.0 * ST_GRAVITY) * (
+        2.0 - 1000.0 * 1.5
+    )
+    actual = _unsteady_friction(solver, Re, 2.0, 1.5, 0.5, 1000.0)
+    assert actual == pytest.approx(expected_gradient)
+
+    reverse = _unsteady_friction(solver, Re, 2.0, 1.5, -0.5, 1000.0)
+    assert reverse == pytest.approx(
+        coefficient / (2.0 * ST_GRAVITY) * (2.0 + 1000.0 * 1.5)
+    )
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_unsteady_moc_increment_is_integrated_with_g_dt(solver):
+    coefficient = math.sqrt(0.00476) / 2.0
+    increment_1 = _unsteady_increment(solver, 0.01, 2.0)
+    increment_2 = _unsteady_increment(solver, 0.02, 2.0)
+
+    assert increment_1 == pytest.approx(0.01 * coefficient)
+    assert increment_2 == pytest.approx(2.0 * increment_1)
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_unsteady_quasi_steady_part_uses_regime_aware_factor(solver):
+    velocity = 0.5
+    diameter = 0.1
+    reynolds = velocity * diameter / 1.004e-6
+    expected_factor = _epanet_reference(reynolds, 0.0002)
+    expected = expected_factor * 0.01 / (2.0 * diameter) * velocity**2
+
+    actual = _unsteady_increment(solver, 0.01, 0.0, velocity)
+    assert actual == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_initial_unsteady_step_has_zero_temporal_acceleration(solver):
+    increment = _unsteady_increment(solver, 0.01, 0.0)
+    assert increment == 0.0
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("node_index", [0, 1])
+def test_unsteady_dead_end_uses_same_friction_increment_for_head_and_velocity(
+    solver, node_index
+):
+    endpoint = SimpleNamespace(demand_coeff=0.0, emitter_coeff=0.0)
+    pipe = SimpleNamespace(
+        diameter=0.1,
+        theta=0.0,
+        start_node=endpoint,
+        end_node=endpoint,
+    )
+    args = (
+        pipe,
+        100.0,
+        0.0,
+        0.0,
+        node_index,
+        1000.0,
+    )
+    if solver is original_solver:
+        args += (ST_GRAVITY,)
+    args += (
+        0.03,
+        0.1,
+        0.01,
+        0.0002,
+        "unsteady",
+        0.0,
+        2.0,
+    )
+    head, velocity = solver.dead_end(*args)
+
+    increment = _unsteady_increment(solver, 0.01, 2.0)
+    head_sign = 1.0 if node_index == 0 else -1.0
+    assert head == pytest.approx(
+        100.0 + head_sign * 1000.0 / ST_GRAVITY * increment
+    )
+    assert velocity == pytest.approx(0.0, abs=1e-12)

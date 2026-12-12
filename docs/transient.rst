@@ -220,42 +220,88 @@ interpreted as experimental validation of transient predictions.
 Unsteady friction model
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-In addition to the steady friction model, TSNetPlus includes the quasi-steady and
-the unsteady friction models.
-The head loss term (:math:`h_f`) can be expressed as a sum of steady/quasi-steady part
-(:math:`{h_f}_s`) and unsteady part (:math:`{h_f}_u`), i.e., :math:`h_f={h_f}_s+ {h_f}_u`.
-TSNetPlus incorporates the instantaneous acceleration-based model [VIBS06]_ to calcualte the
-unsteady friction:
+The active ``unsteady`` option combines the regime-aware quasi-steady Darcy
+friction described above with the Vítkovský-modified Brunone
+instantaneous-acceleration-based (IAB) source [BRUNONE2000]_, [BERGANT2001]_,
+[VIBS06]_. The IAB contribution is a friction head-loss gradient, not a head
+loss in metres:
 
 .. math::
-    {h_f}_u = \frac{k_u}{2g} \left( \frac{\partial V}{\partial t} + a \cdot \mbox{sign}(V) \left| \frac{\partial V}{\partial x}\right| \right)
+    J_u = \frac{k}{2g}
+    \left(
+    \frac{\partial V}{\partial t}
+    - a\,\operatorname{sign}(V)
+    \left|\frac{\partial V}{\partial x}\right|
+    \right),
+    \qquad
+    k = \frac{\sqrt{C^*}}{2}.
 
 where
-:math:`{h_f}_u` is the head loss per unit length due to unsteady friction,
-:math:`\frac{\partial V}{\partial t}` is the local instantaneous acceleration,
-:math:`\frac{\partial V}{\partial x}` is the convective instantaneous acceleration, and
-:math:`k_u` is Brunone's friction coefficient, which can be analytically determined using
-Vardy's sheer decay coefficient (:math:`C^*`) [VABR95]_:
+:math:`J_u` is dimensionless (head loss per unit pipe length),
+:math:`V` is signed pipe velocity [m/s],
+:math:`t` is time [s],
+:math:`x` is distance along the pipe's declared coordinate direction [m],
+:math:`a` is wave speed [m/s], and :math:`g` is gravitational acceleration
+[m/s\ :sup:`2`]. The temporal and spatial accelerations are estimated from
+adjacent time levels and a local MOC spatial stencil. Temporal acceleration is
+zero on the first step, which starts from steady initial conditions.
 
 .. math::
-    k_u = \frac{C^*}{2}
+    C^* = \begin{cases}
+        0.00476, & Re \leq 2000,\\
+        \dfrac{7.41}{Re^{\log_{10}(14.3/Re^{0.05})}}, & Re > 2000.
+    \end{cases}
 
-.. math::
-    C^* = \left\{ \begin{array}{rl}
-        0.00476 & \mbox{laminar flow } (Re \leq 2000)\\
-        \frac{7.41}{Re^{\log{(14.3/Re^{0.05})}}} & \mbox{turbulent flow } (Re > 2000)
-    \end{array} \right.
+The turbulent coefficient follows Vardy's shear-decay relation [VABR95]_.
+HAMMER's unsteady-friction guidance also describes this coefficient
+[HAMMER-UNSTEADY]_.
 
-TSNetPlus allows the user to choose the friction model using TSNetPlus API simply by specifying
-the friction model to be used in :class:`~tsnetplus.simulation.MOCSimulator`.
-The friction argument can take three values: 'steady', 'quasi-steady', and 'unsteady':
+The transient compatibility equations integrate this source over a time step:
+its velocity increment is :math:`g\Delta t J_u`. The characteristic's own
+compatibility sign is applied consistently to head and velocity updates,
+including dead-end boundaries. The quasi-steady term uses the same
+regime-aware Darcy factor and roughness calibration as ``quasi-steady`` mode.
+Zero and reversed flow use a defined sign convention; no division by velocity
+is required.
+
+The API selector is the ``friction`` argument to
+:class:`~tsnetplus.simulation.MOCSimulator`:
 
 .. code:: python
 
     results_obj = 'Tnet3' # name of the object for saving simulation results
-    friction = 'unsteady' # or "steady" or "quasi-steady", by default "steady"
+    friction = 'unsteady' # "steady" is the default; "quasi-steady" is also available
     tm = tsnetplus.simulation.MOCSimulator(tm, results_obj, friction)
 
+The former implementation remains available as
+``friction="unsteady_legacy"`` for reproducing older TSNet Plus simulations.
+Selecting it emits a ``DeprecationWarning``. It retains the former
+empirical quasi-steady factor, acceleration sign, and unintegrated IAB term; it
+is scientifically superseded and should not be selected for new analyses.
+
+This implementation adopts the laminar coefficient :math:`C^*=0.00476` from
+the appendix implementation by Jensen et al. (2018), which is also used in the
+TSNet Plus reference implementation [JENSEN2018]_. The main-text equation in
+that paper prints
+:math:`0.000476`, a factor of ten smaller; this implementation follows the
+appendix value. This is a software/modeling choice, not evidence that the IAB
+model is experimentally accurate for every pipe or transient. The IAB model is
+local in time and space and does not include convolution-based frequency
+dependence, wall viscoelasticity, or experimental calibration
+[ABDELDAYEM2021]_, [ZIELKE1968]_.
+Model selection remains application-specific; see Bentley's transient-friction
+selection guidance [HAMMER-SELECT]_.
+
+Run the formula and maintained-kernel regression tests from the repository root
+with:
+
+.. code:: console
+
+    python -m pytest -q tests/test_friction.py tests/test_WMOC.py
+
+Kernel agreement is code-to-code verification; it is not independent
+experimental validation. TSNet Plus's reference-kernel structure and the
+distributed/vectorized MOC context are described by [PTSNET22]_ and [DVMOC22]_.
 
 Pressure-driven Demand
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -609,23 +655,13 @@ in :numref:`MOC_grid` as follows:
 Unsteady Friction Model
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The local (:math:`\frac{\partial{V}}{\partial{x}}`)
-and convective instantaneous (:math:`\frac{\partial{V}}{\partial{t}}`)acceleration terms
-are approximated using finite-difference schemes
-on the characteristic grid, as shown in :numref:`MOC_grid_unsteady`.
-The explicit fist-order finite difference scheme is implemented such that the computation
-of the acceleration terms does not interact with adjacent computational sections,
-thus preserving the original structure of the MOC scheme.
-Mathematically, the acceleration terms along positive and negative characteristic lines can
-be represented as:
-
-.. math::
-    C^+: & \frac{\partial{V}}{\partial{t}}^+ = \frac{V_1^{t-1}-V_1^{t-2}}{\Delta t}
-        & \frac{\partial{V}}{\partial{x}}^+ = \frac{V_2^{t-1}-V_1^{t-1}}{\Delta x} \\
-    C^-: & \frac{\partial{V}}{\partial{t}}^- = \frac{V_4^{t-1}-V_4^{t-2}}{\Delta t}
-        & \frac{\partial{V}}{\partial{x}}^- = \frac{V_4^{t-1}-V_3^{t-1}}{\Delta x}
-
-
+The first-order temporal and spatial differences are evaluated from adjacent
+stored velocity states using the local pipe stencil illustrated in
+:numref:`MOC_grid_unsteady`. They require only the current point and its local
+neighbor values; no full velocity history or network-wide gather is introduced.
+The initial temporal acceleration is zero. At each subsequent update, the
+acceleration source is evaluated explicitly and passed to the characteristic
+compatibility calculation with the appropriate characteristic sign.
 
 .. _MOC_grid_unsteady:
 .. figure:: figures/MOC_grid_unsteady.png
@@ -634,25 +670,17 @@ be represented as:
 
    MOC characteristic grid with finite difference unsteady friction
 
-Subsequently, the formulation of unsteady friction can be incorporated into
-the compatibility equations with
-additional terms describing the instantaneous acceleration-based unsteady friction model,
-as below:
+The friction source used by each characteristic update is the sum of the
+quasi-steady Darcy gradient :math:`J_s=fV|V|/(2gD)` and the IAB gradient
+:math:`J_u` defined above. The IAB part contributes
+:math:`g\Delta t J_u` to the velocity compatibility increment (not
+:math:`J_u` directly). The same increment is used in both head and velocity
+updates, including at dead ends. The signs in the compatibility equations
+depend on the characteristic direction and pipe coordinate convention.
 
-
-.. math::
-    :label: com_unsteady
-
-    C+:  \qquad {}(V_i^t - V_{i-1}^{t-1}) + \frac{g}{a} (H_i^{t} - H_{i-1}^{t-1} )
-            + \frac{g}{a} \Delta t V_{i-1}^{t-1}\sin\alpha
-            + \frac{f\Delta x}{2D}V_{i-1}^{t-1} |V_{i-1}^{t-1}|\\
-            + \frac{k_u}{2g} \left[ (V_{i-1}^{t-1} - V_{i-1}^{t-2}) +
-            \mbox{sign}(V_{i-1}^{t-1}) \left|V_i^{t-1} - V_{i-1}^{t-1} \right| \right] = 0\\
-    C-:  \qquad {} (V_i^t - V_{i+1}^{t-1}) - \frac{g}{a} (H_i^{t} - H_{i+1}^{t-1} )
-            + \frac{g}{a} \Delta t V_{i+1}^{t-1}\sin\alpha
-            - \frac{f\Delta x}{2D}V_{i+1}^{t-1} |V_{i+1}^{t-1}|\\
-            - \frac{k_u}{2g} \left[ (V_{i+1}^{t-1} - V_{i+1}^{t-2}) +
-            \mbox{sign}(V_{i+1}^{t-1}) \left|V_{i+1}^{t-1} - V_{i}^{t-1} \right| \right]  = 0
+The former discretization is retained only under ``unsteady_legacy`` for
+reproducibility; its unintegrated, sign-uncorrected acceleration term is not
+the active formulation.
 
 
 Boundary Conditions

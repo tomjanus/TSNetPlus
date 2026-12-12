@@ -30,6 +30,7 @@ import pickle
 import numpy as np
 from rich.logging import RichHandler
 from ...network import  topology
+from ..friction import warn_unsteady_legacy_deprecation
 from .single import inner_pipe, left_boundary, right_boundary
 from ...utils import valve_curve
 from ...utils import calc_parabola_vertex
@@ -143,6 +144,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
     tm : tsnetplus.network.model.TransientModel
             Simulated network
     """
+    warn_unsteady_legacy_deprecation(friction)
     
     logger.info("Running NUMBA MOCSimulator...")
     
@@ -150,9 +152,12 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
     record_flowrate=True,
     record_demand=True
 
-    if friction not in ('steady', 'quasi-steady', 'unsteady'):
+    if friction not in (
+        'steady', 'quasi-steady', 'unsteady', 'unsteady_legacy'
+    ):
         raise ValueError(
-            "friction must be 'steady', 'quasi-steady' or 'unsteady'")
+            "friction must be 'steady', 'quasi-steady', 'unsteady' or "
+            "'unsteady_legacy'")
 
     # ---------- topology ----------
     links1, links2, utype, dtype = topology(tm)
@@ -184,7 +189,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
         V[pn]  = np.array(pipe.initial_velocity, dtype=np.float64, copy=True)
         HN[pn] = np.zeros_like(H[pn])
         VN[pn] = np.zeros_like(V[pn])
-        if friction == 'unsteady':
+        if friction in ('unsteady', 'unsteady_legacy'):
             dVdt[pn] = np.zeros_like(V[pn])
             dVdx[pn] = np.diff(V[pn]) / (pipe.length / pipe.number_of_segments)
         else:
@@ -442,7 +447,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
                         do_start=True, do_end=True)
 
         # ---- march in time ----
-        if friction == 'unsteady':
+        if friction in ('unsteady', 'unsteady_legacy'):
             for pipe in pipes:
                 pn = pipe.id - 1
                 dVdt[pn] = (VN[pn] - V[pn]) / dt

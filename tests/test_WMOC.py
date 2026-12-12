@@ -9,6 +9,7 @@ import importlib.util
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 import tsnetplus
 from tsnetplus.backends import ComputeBackend
@@ -104,3 +105,50 @@ def test_quasi_steady_python_and_reference_kernels_agree():
             rtol=1e-3,
             atol=0.1,
         )
+
+
+def test_unsteady_python_and_reference_kernels_agree():
+    """The corrected IAB source is integrated consistently by each kernel."""
+    reference = run_simulation(ComputeBackend.ORIGINAL, "unsteady")
+    expected_head = np.asarray(reference.get_node("2").head, dtype=float)
+    backends = [ComputeBackend.PYTHON]
+    if importlib.util.find_spec("numba") is not None:
+        backends.append(ComputeBackend.NUMBA)
+
+    for backend in backends:
+        actual = run_simulation(backend, "unsteady")
+        actual_head = np.asarray(actual.get_node("2").head, dtype=float)
+        assert expected_head.shape == actual_head.shape
+        finite = np.isfinite(expected_head) & np.isfinite(actual_head)
+        assert finite.any()
+        np.testing.assert_allclose(
+            actual_head[finite],
+            expected_head[finite],
+            rtol=1e-3,
+            atol=0.1,
+        )
+
+
+@pytest.mark.parametrize(
+    ("backend", "expected_last_head"),
+    [
+        (ComputeBackend.PYTHON, 755.3478944928222),
+        (ComputeBackend.ORIGINAL, 755.3595581054688),
+        (ComputeBackend.NUMBA, 755.3478944921683),
+    ],
+)
+def test_unsteady_legacy_warns_and_preserves_previous_result(
+    backend, expected_last_head
+):
+    """Legacy mode stays reproducible while the active mode is corrected."""
+    if (
+        backend == ComputeBackend.NUMBA
+        and importlib.util.find_spec("numba") is None
+    ):
+        pytest.skip("Numba is not installed")
+
+    with pytest.warns(DeprecationWarning, match="unsteady_legacy"):
+        tm = run_simulation(backend, "unsteady_legacy")
+
+    head = np.asarray(tm.get_node("3").head, dtype=float)
+    assert head[-1] == pytest.approx(expected_last_head, rel=1e-10)

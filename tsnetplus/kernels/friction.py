@@ -1,6 +1,18 @@
 """Shared Python utilities for regime-aware Darcy friction initialization."""
 
 import math
+import warnings
+
+
+def warn_unsteady_legacy_deprecation(friction: str) -> None:
+    """Warn when callers explicitly select the scientifically superseded mode."""
+    if friction == "unsteady_legacy":
+        warnings.warn(
+            "'unsteady_legacy' preserves superseded TSNet Plus behavior; "
+            "use 'unsteady' for the corrected Vítkovský/Brunone model.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
 
 def quasi_steady_factor(reynolds: float, relative_roughness: float) -> float:

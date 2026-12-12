@@ -35,3 +35,21 @@ Reference
 .. [EPANET22] Rossman, L. A., Woo, H., Tryby, M., Shang, F., Janke, R., & Haxton, T. (2020). *EPANET 2.2 User Manual*. EPA/600/R-20/133, §§3.3 and 13.1. https://19january2021snapshot.epa.gov/sites/static/files/2020-05/documents/epanet_userss_manual_2.2.0.pdf
 
 .. [HAMMER-QS] Bentley Systems. *HAMMER CONNECT Edition Help*, “Quasi-Steady Friction.” https://docs.bentley.com/LiveContent/web/Bentley%20HAMMER%20SS6-v1/en/GUID-47F20F66-BB49-4D69-95F4-EE4BFE33FFB1.html
+
+.. [PTSNET22] Riaño-Briceño, G., Sela, L., and Hodges, B. R. (2022). “PTSNet: A Parallel Transient Simulator for Water Transport Networks based on vectorization and distributed computing.” *Environmental Modelling & Software*, 158, 105554. https://doi.org/10.1016/j.envsoft.2022.105554
+
+.. [DVMOC22] Riaño-Briceño, G., Sela, L., and Hodges, B. R. (2022). “Distributed and vectorized method of characteristics for fast transient simulations in water distribution systems.” *Computer-Aided Civil and Infrastructure Engineering*, 37, 163–184. https://doi.org/10.1111/mice.12709
+
+.. [HAMMER-SELECT] Bentley Systems. *HAMMER CONNECT Edition Help*, “Selecting the Transient Friction Method.” https://docs.bentley.com/LiveContent/web/Bentley%20HAMMER%20SS6-v1/en/GUID-ED359106-8917-491F-A42C-38CB1AD0C117.html
+
+.. [HAMMER-UNSTEADY] Bentley Systems. *HAMMER CONNECT Edition Help*, “Unsteady or Transient Friction.” https://docs.bentley.com/LiveContent/web/Bentley%20HAMMER%20SS6-v1/en/GUID-B1F7871E-736C-48C6-93AE-81560FB462EE.html
+
+.. [ABDELDAYEM2021] Abdeldayem, O. M., Ferràs, D., van der Zwan, S., and Kennedy, M. (2021). “Analysis of Unsteady Friction Models Used in Engineering Software for Water Hammer Analysis: Implementation Case in WANDA.” *Water*, 13(4), 495. https://doi.org/10.3390/w13040495
+
+.. [JENSEN2018] Jensen, R. K., Larsen, J. K., Lassen, K. L., Mandø, M., and Andreasen, A. (2018). “Implementation and Validation of a Free Open Source 1D Water Hammer Code.” *Fluids*, 3(3), 64. https://doi.org/10.3390/fluids3030064
+
+.. [BRUNONE2000] Brunone, B., Karney, B. W., Mecarelli, M., and Ferrante, M. (2000). “Velocity Profiles and Unsteady Pipe Friction in Transient Flow.” *Journal of Water Resources Planning and Management*, 126(4), 236–244. https://doi.org/10.1061/(ASCE)0733-9496(2000)126:4(236)
+
+.. [BERGANT2001] Bergant, A., Simpson, A. R., and Vítkovský, J. P. (2001). “Developments in Unsteady Pipe Flow Friction Modelling.” *Journal of Hydraulic Research*, 39(3), 249–257. https://doi.org/10.1080/00221680109499828
+
+.. [ZIELKE1968] Zielke, W. (1968). “Frequency-Dependent Friction in Transient Pipe Flow.” *Journal of Basic Engineering*, 90(1), 109–115. https://doi.org/10.1115/1.3605049
