@@ -31,3 +31,7 @@ Reference
 .. [VABR95] Vardy, A. E., & Brown, J. M. (1995). Transient, turbulent, smooth pipe friction. Journal of hydraulic research, 33(4), 435-456.
 
 .. [HAMMER] Bentley, W. H. Transient Analysis Software.
+
+.. [EPANET22] Rossman, L. A., Woo, H., Tryby, M., Shang, F., Janke, R., & Haxton, T. (2020). *EPANET 2.2 User Manual*. EPA/600/R-20/133, §§3.3 and 13.1. https://19january2021snapshot.epa.gov/sites/static/files/2020-05/documents/epanet_userss_manual_2.2.0.pdf
+
+.. [HAMMER-QS] Bentley Systems. *HAMMER CONNECT Edition Help*, “Quasi-Steady Friction.” https://docs.bentley.com/LiveContent/web/Bentley%20HAMMER%20SS6-v1/en/GUID-47F20F66-BB49-4D69-95F4-EE4BFE33FFB1.html

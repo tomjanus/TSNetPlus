@@ -35,6 +35,7 @@ from ..constants import (
     DW_COEFF_MAX,
     DW_COEFF_DEFAULT,
 )
+from ..friction import calibrate_quasi_steady_roughness
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
@@ -72,6 +73,10 @@ def _calculate_roughness_coefficient(
     roughness_height attributes.
     """
 
+    if not hasattr(pipe, "_tsnetplus_input_darcy_roughness"):
+        pipe._tsnetplus_input_darcy_roughness = pipe.roughness
+    input_roughness = pipe._tsnetplus_input_darcy_roughness
+
     if abs(v_init) >= DW_VELOCITY_TOLERANCE and hl_init >= DW_HEAD_TOLERANCE:
         roughness = hl_init / (pipe.length/pipe.diameter) / (v_init**2/2/ST_GRAVITY)
     else:
@@ -85,7 +90,7 @@ def _calculate_roughness_coefficient(
             stacklevel=2,
         )
         roughness = dw_coeff_default
-    if roughness!= 0:
+    if roughness != 0 and pipe.initial_Re > 0.0:
         roughness_height = max(
             10**(-1/1.8/math.sqrt(roughness)) - 6.9/pipe.initial_Re,
             0
@@ -94,6 +99,18 @@ def _calculate_roughness_coefficient(
         roughness_height = 0.0
     pipe.roughness_height = roughness_height
     pipe.roughness = roughness
+    pipe.quasi_steady_roughness_height = calibrate_quasi_steady_roughness(
+        roughness,
+        pipe.initial_Re,
+        input_roughness,
+        pipe.diameter,
+    )
+    pipe.quasi_steady_initial_factor = (
+        0.035
+        if pipe.initial_Re == 0.0
+        and (input_roughness is None or input_roughness <= 0.0)
+        else roughness
+    )
 
 
 def _calculate_demand_coefficient(

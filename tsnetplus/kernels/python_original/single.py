@@ -258,7 +258,11 @@ def left_boundary(linkp, pn, H, V, H0, V0, links2, p, pump, valve, dt,
     g = 9.8                          # m/s^2
     a = linkp.wavev    # m/s
     n = linkp.number_of_segments   # spatial discretization
-    KD = linkp.roughness_height
+    KD = (
+        getattr(linkp, "quasi_steady_roughness_height", linkp.roughness_height)
+        if friction == "quasi-steady"
+        else linkp.roughness_height
+    )
 
     # inner nodes
     if friction == 'steady':
@@ -409,7 +413,11 @@ def right_boundary(linkp, pn, H0, V0, H, V, links1, p, pump, valve, dt,
     g = 9.8                          # m/s^2
     a = linkp.wavev                  # m/s
     n = linkp.number_of_segments   # spatial discretization
-    KD = linkp.roughness_height
+    KD = (
+        getattr(linkp, "quasi_steady_roughness_height", linkp.roughness_height)
+        if friction == "quasi-steady"
+        else linkp.roughness_height
+    )
 
     # inner nodes
     if friction == 'steady':

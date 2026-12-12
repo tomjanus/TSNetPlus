@@ -141,13 +141,12 @@ equations that apply along specific lines, i.e., characteristics lines
 Headloss in Pipes
 ^^^^^^^^^^^^^^^^^
 
-Steady/ quasi-steady friction model
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Steady friction model
+~~~~~~~~~~~~~~~~~~~~~
 TSNetPlus adopts Darcy-Weisbach equation to compute head loss, regardless of the
-friction method defined in the EPANET .inp file. This package computes
-Darcy-Weisbach coefficients (:math:`f`) based on the head loss per unit length
-(:math:`{h_f}_0`) and flow velocity (:math:`V_0`) in initial condition,
-using the following equation:
+friction method defined in the EPANET .inp file. In the default ``steady`` mode,
+the Darcy-Weisbach coefficient (:math:`f`) is calculated from initial head loss
+(:math:`{h_f}_0`) and velocity (:math:`V_0`):
 
 .. math::
     f = \frac{{h_f}_0}{V_0^2/2gD}
@@ -156,13 +155,67 @@ where
 :math:`D` is the pipe diameter,
 and :math:`g` is gravity acceleration.
 
-Subsequently, in transient simulation the headloss (:math:`h_f`) is calculated
-based on the following equation:
+The initial coefficient remains fixed during transient simulation, and the head
+loss gradient is:
 
 .. math::
-    h_f = f\frac{V^2}{2gD}
+    h_f = f\frac{V|V|}{2gD}
 
+The ``steady`` default and its initial-factor calculation are unchanged by the
+``quasi-steady`` option described below.
 
+Quasi-steady friction model
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``quasi-steady`` option updates the Darcy factor from the local Reynolds
+number and relative roughness at each pipe point. TSNetPlus uses
+:math:`\nu=1.004\times10^{-6}\,\mathrm{m^2/s}` and
+
+.. math::
+    Re = \frac{|V|D}{\nu}, \qquad \varepsilon_r = \frac{\varepsilon}{D},
+
+where :math:`V` is the signed velocity [m/s], :math:`D` is the pipe diameter
+[m], :math:`\nu` is kinematic viscosity [m\ :sup:`2`/s], and :math:`\varepsilon`
+is the input Darcy-Weisbach roughness length [m]. The factor follows the
+EPANET 2.2 regime convention [EPANET22]_:
+
+.. math::
+    f = \begin{cases}
+        64/Re, & 0 < Re < 2000,\\
+        f_{\mathrm{Dunlop}}(Re,\varepsilon_r), & 2000 < Re < 4000,\\
+        0.25\left[\log_{10}\left(\frac{\varepsilon_r}{3.7}
+        +\frac{5.74}{Re^{0.9}}\right)\right]^{-2}, & Re > 4000.
+    \end{cases}
+
+At :math:`Re=2000` the laminar expression is used, and at :math:`Re=4000` the
+turbulent Swamee--Jain expression is used. In the transition interval,
+:math:`f_{\mathrm{Dunlop}}` is EPANET's cubic interpolation from the Moody
+diagram (Dunlop, 1991); it is evaluated using EPANET's published coefficients
+rather than a linear interpolation. The signed resistance term in the MOC
+compatibility equations is proportional to :math:`fV|V|`, so flow reversal
+reverses the resistance sign. At :math:`V=0`, friction drag is exactly zero and
+no Reynolds-number division is performed.
+
+The transient initializer still derives the fixed ``steady`` coefficient from
+the initial head loss. Separately, it prepares a relative roughness for
+``quasi-steady`` mode. For nonzero initial flow, turbulent roughness is inverted
+from the initial factor; transition roughness is calibrated by a bounded
+numerical solve against the EPANET interpolation. This reproduces the initial
+factor where the selected correlation identifies a nonnegative roughness.
+Roughness is not identifiable from a laminar factor, so TSNetPlus uses the
+input Darcy roughness when positive and otherwise assumes a smooth pipe for
+subsequent transitions. For initially zero-flow pipes, the same input-roughness
+policy is used; when no positive input roughness is available, the deterministic
+smooth-pipe assumption is used and the stored initial quasi-steady factor is
+0.035. Since zero velocity has zero drag, that fallback factor does not create
+friction at the initial instant. Input roughness is assumed to be a Darcy
+absolute roughness length in metres.
+
+This is a quasi-steady model: it updates friction from the instantaneous local
+velocity and does not model frequency-dependent memory or wall viscoelasticity.
+The Bentley HAMMER documentation describes the same general roughness
+calibration/local-Reynolds-number policy [HAMMER-QS]_. It should not be
+interpreted as experimental validation of transient predictions.
 
 Unsteady friction model
 ~~~~~~~~~~~~~~~~~~~~~~~

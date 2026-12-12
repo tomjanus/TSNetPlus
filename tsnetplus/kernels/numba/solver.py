@@ -39,6 +39,7 @@ def calculate_Re_number(V: float, D: float, nu: float = KINEMATIC_VISCOSITY) -> 
     return np.abs(V*D/nu)
 
 
+@njit(cache=True, fastmath=True)
 def quasi_steady_friction_factor(Re: float, KD: float) -> float:
     """ Update friction factor based on Reynold number
 
@@ -54,9 +55,27 @@ def quasi_steady_friction_factor(Re: float, KD: float) -> float:
     f : float
         quasi-steady friction factor
     """
-    a = -1.8*np.log10(6.9/Re + KD)
-    f = (1./a)**2.
-    return f
+    if Re <= 0.0:
+        return 0.0
+    if Re <= 2000.0:
+        return 64.0 / Re
+    if Re >= 4000.0:
+        argument = KD / 3.7 + 5.74 / Re**0.9
+        return 0.25 / np.log10(argument) ** 2
+
+    aa = -1.5634601348517065795
+    ab = 0.00328895476345399058690
+    ac = -0.00514214965799093883760
+    y2 = KD / 3.7 + ab
+    y3 = -2.0 / np.log(10.0) * np.log(y2)
+    fa = 1.0 / y3**2
+    fb = (2.0 + ac / (y2 * y3)) * fa
+    r = Re / 2000.0
+    x1 = 7.0 * fa - fb
+    x2 = 0.128 - 17.0 * fa + 2.5 * fb
+    x3 = -0.128 + 13.0 * fa - 2.0 * fb
+    x4 = 0.032 - 3.0 * fa + 0.5 * fb
+    return x1 + r * (x2 + r * (x3 + r * x4))
 
 
 def unsteady_friction(Re: float, dVdt: float, dVdx: float, V: float, a: float) -> float:
@@ -138,17 +157,23 @@ def cal_friction(
         Ju = 0.0
         Js = f*dt/2./D*V*abs(V) #steady friction
         return Ju + Js
-    # In case of unsteady or quasi-steady friction, calculate Reynold's number
+    # In quasi-steady mode, use EPANET's regime-aware Darcy factor.
     Re = calculate_Re_number(V, D)
-    if Re < tol:
-        Js = 0
-    else:
-        f = quasi_steady_friction_factor(Re, KD)
-        Js = f*dt/2./D*V*abs(V)
-    if friction == 'quasi-steady':
-        Ju = 0.0
-        return Js + Ju
-    if friction == 'unsteady':
+    if friction == "quasi-steady":
+        if V == 0.0:
+            Js = 0.0
+        else:
+            f = quasi_steady_friction_factor(Re, KD)
+            Js = f*dt/2./D*V*abs(V)
+        return Js
+    if friction == "unsteady":
+        if Re < tol:
+            Js = 0.0
+        else:
+            # Preserve the pre-existing quasi-steady contribution in unsteady mode.
+            r = -1.8*np.log10(6.9/Re + KD)
+            f = 1.0 / (r * r)
+            Js = f*dt/2./D*V*abs(V)
         Ju = unsteady_friction(Re, dVdt, dVdx, V, a)
         return Js + Ju
     raise InvalidFrictionModelError(
@@ -216,7 +241,12 @@ def cal_Cs( link1, link2, H1, V1, H2, V2, s1, s2, dt,
     A1 = [np.pi * D1[i]**2. / 4.  for i in range(len(link1))]   # m^2
     C1 = np.zeros((len(link1),2), dtype=np.float64)
     theta1 = [link1[i].theta for i in range((len(link1)))]
-    KD1 = [link1[i].roughness_height  for i in range(len(link1))]
+    KD1 = [
+        getattr(link1[i], "quasi_steady_roughness_height", link1[i].roughness_height)
+        if friction == "quasi-steady"
+        else link1[i].roughness_height
+        for i in range(len(link1))
+    ]
 
     for i in range(len(link1)):
         # J = f1[i]*dt/2./D1[i]*V1[i]*abs(V1[i])
@@ -232,7 +262,12 @@ def cal_Cs( link1, link2, H1, V1, H2, V2, s1, s2, dt,
     A2 = [np.pi * D2[i]**2. / 4.  for i in range(len(link2))]  # m^2
     C2 = np.zeros((len(link2),2),dtype=np.float64)
     theta2 = [link2[i].theta for i in range((len(link2)))]
-    KD2 = [link2[i].roughness_height  for i in range(len(link2))]
+    KD2 = [
+        getattr(link2[i], "quasi_steady_roughness_height", link2[i].roughness_height)
+        if friction == "quasi-steady"
+        else link2[i].roughness_height
+        for i in range(len(link2))
+    ]
 
     for i in range(len(link2)):
         # J = f2[i]*dt/2./D2[i]*V2[i]*abs(V2[i])
@@ -304,7 +339,6 @@ def _inner_quasisteady(D, a, theta, KD, dt, H0, V0):
     VP = np.empty(n - 2)
     ga = ST_GRAVITY / a
     gadt_theta = ga * dt * theta
-    tol = 1e-1
     cD = dt / (2.0 * D)
     D_nu = D * 1 / KINEMATIC_VISCOSITY  # Re = |V| * D / nu
     for i in range(1, n - 1):
@@ -312,19 +346,17 @@ def _inner_quasisteady(D, a, theta, KD, dt, H0, V0):
         V2 = V0[i + 1]; H2 = H0[i + 1]
 
         Re1 = abs(V1) * D_nu
-        if Re1 < tol:
+        if V1 == 0.0:
             J1 = 0.0
         else:
-            r = -1.8 * np.log10(6.9 / Re1 + KD)
-            f = 1.0 / (r * r)
+            f = quasi_steady_friction_factor(Re1, KD)
             J1 = f * cD * V1 * abs(V1)
 
         Re2 = abs(V2) * D_nu
-        if Re2 < tol:
+        if V2 == 0.0:
             J2 = 0.0
         else:
-            r = -1.8 * np.log10(6.9 / Re2 + KD)
-            f = 1.0 / (r * r)
+            f = quasi_steady_friction_factor(Re2, KD)
             J2 = f * cD * V2 * abs(V2)
 
         C00 = V1 + ga * H1 - J1 + gadt_theta * V1
@@ -360,7 +392,8 @@ def inner_node_quasisteady(link, H0, V0, dt):
     H0 = np.ascontiguousarray(H0, dtype=np.float64)
     V0 = np.ascontiguousarray(V0, dtype=np.float64)
     return _inner_quasisteady(
-        link.diameter, link.wavev, link.theta, link.roughness_height,
+        link.diameter, link.wavev, link.theta,
+        getattr(link, "quasi_steady_roughness_height", link.roughness_height),
         dt, H0, V0,
     )
 

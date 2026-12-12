@@ -5,6 +5,7 @@ benchmark suite, so that a broken installation or a broken solver is caught
 quickly.
 """
 
+import importlib.util
 from pathlib import Path
 
 import numpy as np
@@ -24,14 +25,14 @@ SIMULATION_PERIOD = 2.0
 TIME_STEP = 0.01
 
 
-def run_simulation(kernel: ComputeBackend):
+def run_simulation(kernel: ComputeBackend, friction: str = "steady"):
     """Run a short valve-closure transient simulation with ``kernel``."""
     tm = tsnetplus.network.TransientModel(NETWORK)
     tm.set_wavespeed(1200.0)
     tm.set_time(SIMULATION_PERIOD, TIME_STEP)
     tm.valve_closure("3", [0.4, 0.0, 0.0, 1.0])
     tm = tsnetplus.simulation.initialize(tm, 0.0, "PDD", kernel)
-    return tsnetplus.simulation.MOCSimulator(tm, "no", "steady", kernel)
+    return tsnetplus.simulation.MOCSimulator(tm, "no", friction, kernel)
 
 
 def test_package_metadata():
@@ -80,4 +81,26 @@ def test_backends_agree():
             rtol=1e-3,
             atol=0.1,
             err_msg=f"{kernel.value} deviates from the original kernel",
+        )
+
+
+def test_quasi_steady_python_and_reference_kernels_agree():
+    """The corrected quasi-steady factor is used by maintained kernels."""
+    reference = run_simulation(ComputeBackend.ORIGINAL, "quasi-steady")
+    expected_head = np.asarray(reference.get_node("2").head, dtype=float)
+    backends = [ComputeBackend.PYTHON]
+    if importlib.util.find_spec("numba") is not None:
+        backends.append(ComputeBackend.NUMBA)
+
+    for backend in backends:
+        actual = run_simulation(backend, "quasi-steady")
+        actual_head = np.asarray(actual.get_node("2").head, dtype=float)
+        assert expected_head.shape == actual_head.shape
+        finite = np.isfinite(expected_head) & np.isfinite(actual_head)
+        assert finite.any()
+        np.testing.assert_allclose(
+            actual_head[finite],
+            expected_head[finite],
+            rtol=1e-3,
+            atol=0.1,
         )
