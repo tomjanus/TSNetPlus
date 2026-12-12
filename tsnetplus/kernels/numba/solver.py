@@ -475,6 +475,7 @@ def _inner_unsteady(D, a, theta, KD, dt, H0, V0, dVdx, dVdt):
 
 @njit(cache=True, fastmath=True)
 def _inner_unsteady_legacy(D, a, theta, KD, dt, H0, V0, dVdx, dVdt):
+    """Apply the pre-correction unsteady friction equations to interior nodes."""
     n = H0.shape[0]
     HP = np.empty(n - 2)
     VP = np.empty(n - 2)
@@ -565,6 +566,7 @@ def inner_node_unsteady(link, H0, V0, dt, dVdx, dVdt):
 
 
 def inner_node_unsteady_legacy(link, H0, V0, dt, dVdx, dVdt):
+    """Return interior updates using the legacy unsteady-friction model."""
     H0 = np.ascontiguousarray(H0, dtype=np.float64)
     V0 = np.ascontiguousarray(V0, dtype=np.float64)
     dVdx = np.ascontiguousarray(dVdx, dtype=np.float64)
@@ -983,10 +985,7 @@ def dead_end(linkp, H1, V1, elev, nn, a, f, D, dt,
 
     A = np.pi/4. * linkp.diameter**2.
     J = cal_friction(friction, f, D, V1, KD, dt, dVdt1, dVdx1, a)
-    velocity_friction = (
-        J if friction == "unsteady"
-        else f * dt / (2.0 * D) * V1 * abs(V1)
-    )
+    velocity_friction = J
     if nn == 0: # dead end is the start node of a pipe
         k = linkp.start_node.demand_coeff + linkp.start_node.emitter_coeff
         aq = 1

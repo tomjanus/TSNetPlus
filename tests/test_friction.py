@@ -270,6 +270,64 @@ def test_initial_unsteady_step_has_zero_temporal_acceleration(solver):
 
 @pytest.mark.parametrize("solver", SOLVERS)
 @pytest.mark.parametrize("node_index", [0, 1])
+def test_quasi_steady_dead_end_uses_same_friction_increment_for_head_and_velocity(
+    solver, node_index
+):
+    endpoint = SimpleNamespace(demand_coeff=0.0, emitter_coeff=0.0)
+    pipe = SimpleNamespace(
+        diameter=0.1,
+        theta=0.0,
+        start_node=endpoint,
+        end_node=endpoint,
+    )
+    head_0 = 100.0
+    velocity_0 = 0.5
+    wave_speed = 1000.0
+    friction_factor = 0.03
+    diameter = 0.1
+    dt = 0.01
+    args = (
+        pipe,
+        head_0,
+        velocity_0,
+        0.0,
+        node_index,
+        wave_speed,
+    )
+    if solver is original_solver:
+        args += (ST_GRAVITY,)
+    args += (
+        friction_factor,
+        diameter,
+        dt,
+        0.0002,
+        "quasi-steady",
+        0.0,
+        0.0,
+    )
+
+    head, velocity = solver.dead_end(*args)
+
+    reynolds = velocity_0 * diameter / 1.004e-6
+    local_factor = _epanet_reference(reynolds, 0.0002)
+    friction_increment = (
+        local_factor
+        * dt
+        / (2.0 * diameter)
+        * velocity_0
+        * abs(velocity_0)
+    )
+    head_sign = -1.0 if node_index == 0 else 1.0
+    assert head == pytest.approx(
+        head_0
+        + head_sign * wave_speed / ST_GRAVITY
+        * (velocity_0 - friction_increment)
+    )
+    assert velocity == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("node_index", [0, 1])
 def test_unsteady_dead_end_uses_same_friction_increment_for_head_and_velocity(
     solver, node_index
 ):

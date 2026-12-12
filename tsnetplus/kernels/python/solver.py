@@ -896,10 +896,7 @@ def dead_end(linkp, H1, V1, elev, nn, a, f, D, dt,
 
     A = np.pi/4. * linkp.diameter**2.
     J = cal_friction(friction, f, D, V1, KD, dt, dVdt1, dVdx1, a)
-    velocity_friction = (
-        J if friction == "unsteady"
-        else f * dt / (2.0 * D) * V1 * abs(V1)
-    )
+    velocity_friction = J
     if nn == 0: # dead end is the start node of a pipe
         k = linkp.start_node.demand_coeff + linkp.start_node.emitter_coeff
         aq = 1
