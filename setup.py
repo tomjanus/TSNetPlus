@@ -18,6 +18,7 @@ requirements = [
                 'matplotlib',
                 'plotly',
                 'wntr',
+                'six',
                 'networkx',
                 ]
 

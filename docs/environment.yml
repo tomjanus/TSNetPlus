@@ -11,5 +11,6 @@ dependencies:
     - plotly
     - rich
     - wntr
+    - six
     - sphinx
     - sphinx-rtd-theme
