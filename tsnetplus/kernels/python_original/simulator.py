@@ -6,6 +6,7 @@ simulation for the given .inp file.
 """
 from __future__ import print_function
 from ...network import  topology
+from ..friction import warn_unsteady_legacy_deprecation
 from .single import inner_pipe, left_boundary, right_boundary
 from ...utils import valve_curve, memo, print_time_delta
 from ...utils import calc_parabola_vertex
@@ -24,13 +25,14 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
     results_obj: string, optional
         the name of the results file, by default 'results'
     friction: string, optional
-        friction model, e.g., 'steady', 'quasi-steady', 'unsteady',
-        by default 'steady'
+        friction model: 'steady', 'quasi-steady', 'unsteady', or
+        deprecated 'unsteady_legacy'; default is 'steady'
     Returns
     ------
     tm : tsnet.network.model.TransientModel
             Simulated network
     """
+    warn_unsteady_legacy_deprecation(friction)
     # determine network topology
     links1, links2, utype, dtype = topology(tm)
 
@@ -39,8 +41,8 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
     dt = tm.time_step
     tn = int(tm.simulation_period/tm.time_step)  # Total time steps
     # check whether input is legal
-    if not friction in ['steady', 'unsteady', 'quasi-steady']:
-        print ("Please specify a friction model from 'steady', 'unsteady', and 'quasi-steady'")
+    if not friction in ['steady', 'unsteady', 'unsteady_legacy', 'quasi-steady']:
+        print ("Please specify a friction model from 'steady', 'unsteady', 'unsteady_legacy', and 'quasi-steady'")
 
     # determine which node of the adjacent pipe should be call:
     # if the adjacent pipe is entering the junction, then -2
@@ -68,7 +70,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
         pn = pipe.id-1
         H[pn] = pipe.initial_head
         V[pn] = pipe.initial_velocity
-        if friction == 'unsteady':
+        if friction in ('unsteady', 'unsteady_legacy'):
             dVdt[pn] = np.zeros_like(V[pn])
             dVdx[pn] = np.diff(V[pn])/(pipe.length/pipe.number_of_segments)
         else:
@@ -429,7 +431,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
             pn = pipe.id-1
             # calculate instantaneous local acceleration
             # only for unsteady friction factor
-            if friction == 'unsteady':
+            if friction in ('unsteady', 'unsteady_legacy'):
                 dVdt[pn] = (VN[pn] - V[pn] )/dt
                 dVdx[pn] =  np.diff(V[pn])/(pipe.length/pipe.number_of_segments)
             H[pn] = HN[pn]

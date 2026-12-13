@@ -11,6 +11,7 @@ from .solver import (
     inner_node_steady,
     inner_node_quasisteady,
     inner_node_unsteady,
+    inner_node_unsteady_legacy,
     valve_node,
     pump_node,
     source_pump,
@@ -105,6 +106,10 @@ def inner_pipe (linkp, pn, dt, links1, links2, utype, dtype, p,
         H[1:-1], V[1:-1] = inner_node_steady(linkp, H0, V0, dt, g)
     elif friction == 'quasi-steady':
         H[1:-1], V[1:-1] = inner_node_quasisteady(linkp, H0, V0, dt, g)
+    elif friction == "unsteady_legacy":
+        H[1:-1], V[1:-1] = inner_node_unsteady_legacy(
+            linkp, H0, V0, dt, g, dVdx, dVdt
+        )
     else:
         H[1:-1], V[1:-1] = inner_node_unsteady(linkp, H0, V0, dt, g,
              dVdx, dVdt)
@@ -258,13 +263,21 @@ def left_boundary(linkp, pn, H, V, H0, V0, links2, p, pump, valve, dt,
     g = 9.8                          # m/s^2
     a = linkp.wavev    # m/s
     n = linkp.number_of_segments   # spatial discretization
-    KD = linkp.roughness_height
+    KD = (
+        getattr(linkp, "quasi_steady_roughness_height", linkp.roughness_height)
+        if friction in ("quasi-steady", "unsteady")
+        else linkp.roughness_height
+    )
 
     # inner nodes
     if friction == 'steady':
         H[1:-1], V[1:-1] = inner_node_steady(linkp, H0, V0, dt, g)
     elif friction == 'quasi-steady':
         H[1:-1], V[1:-1] = inner_node_quasisteady(linkp, H0, V0, dt, g)
+    elif friction == "unsteady_legacy":
+        H[1:-1], V[1:-1] = inner_node_unsteady_legacy(
+            linkp, H0, V0, dt, g, dVdx, dVdt
+        )
     else:
         H[1:-1], V[1:-1] = inner_node_unsteady(linkp, H0, V0, dt, g,
              dVdx, dVdt)
@@ -409,13 +422,21 @@ def right_boundary(linkp, pn, H0, V0, H, V, links1, p, pump, valve, dt,
     g = 9.8                          # m/s^2
     a = linkp.wavev                  # m/s
     n = linkp.number_of_segments   # spatial discretization
-    KD = linkp.roughness_height
+    KD = (
+        getattr(linkp, "quasi_steady_roughness_height", linkp.roughness_height)
+        if friction in ("quasi-steady", "unsteady")
+        else linkp.roughness_height
+    )
 
     # inner nodes
     if friction == 'steady':
         H[1:-1], V[1:-1] = inner_node_steady(linkp, H0, V0, dt, g)
     elif friction == 'quasi-steady':
         H[1:-1], V[1:-1] = inner_node_quasisteady(linkp, H0, V0, dt, g)
+    elif friction == "unsteady_legacy":
+        H[1:-1], V[1:-1] = inner_node_unsteady_legacy(
+            linkp, H0, V0, dt, g, dVdx, dVdt
+        )
     else:
         H[1:-1], V[1:-1] = inner_node_unsteady(linkp, H0, V0, dt, g,
              dVdx, dVdt)

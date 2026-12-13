@@ -9,6 +9,7 @@ The tsnet.simulation.initialize contains functions to
 import wntr
 import numpy as np
 import warnings
+from ..friction import calibrate_quasi_steady_roughness
 from ...utils import calc_parabola_vertex
 
 DW_ROUGHNESS_EPSILON =  1e-6
@@ -143,7 +144,12 @@ def initialize(tm, t0, engine='DD'):
         # calculate roughness coefficient
         Vp = V[0]
         hl = abs(Hs - He)
-        pipe = cal_roughness_coef(pipe, Vp, hl )
+        pipe = cal_roughness_coef(
+            pipe,
+            Vp,
+            hl,
+            headloss_method=getattr(tm.options.hydraulic, "headloss", None),
+        )
 
     # set initial conditions as a new attribute to TransientModel
     tm.initial_head = H
@@ -190,7 +196,7 @@ def cal_demand_coef(demand, pipe, Hs, He, t0=0.):
     pipe.end_node.demand_coeff = end_demand_coeff   # [m^3/s/(m H20)^(1/2)]
     return pipe
 
-def cal_roughness_coef(pipe, V, hl):
+def cal_roughness_coef(pipe, V, hl, headloss_method=None):
     """Calculate the D-W roughness coefficient based on initial conditions.
 
     Parameters
@@ -212,6 +218,14 @@ def cal_roughness_coef(pipe, V, hl):
     H_tol = 1e-3
     V_tol = 1e-5
 
+    if not hasattr(pipe, "_tsnetplus_input_roughness"):
+        pipe._tsnetplus_input_roughness = pipe.roughness
+    input_roughness = (
+        pipe._tsnetplus_input_roughness
+        if str(headloss_method).upper() == "D-W"
+        else None
+    )
+
     if abs(V) >= V_tol and hl >= H_tol:
         pipe.roughness = hl / (pipe.length/pipe.diameter) / (V**2/2/g)
     else:
@@ -222,10 +236,22 @@ def cal_roughness_coef(pipe, V, hl):
                         The D-W coeff has been set to 0.03 "
                         %(pipe.name, pipe.roughness))
         pipe.roughness = 0.03
-    if pipe.roughness!= 0:
+    if pipe.roughness != 0 and pipe.initial_Re > 0.0:
         pipe.roughness_height = max(10**(-1/1.8/np.sqrt(pipe.roughness)) - 6.9/pipe.initial_Re, 0)
     else:
         pipe.roughness_height = 0
+    pipe.quasi_steady_roughness_height = calibrate_quasi_steady_roughness(
+        pipe.roughness,
+        pipe.initial_Re,
+        input_roughness,
+        pipe.diameter,
+    )
+    pipe.quasi_steady_initial_factor = (
+        0.035
+        if pipe.initial_Re == 0.0
+        and (input_roughness is None or input_roughness <= 0.0)
+        else pipe.roughness
+    )
     return pipe
 
 def pump_operation_points(tm):

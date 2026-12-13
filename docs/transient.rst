@@ -141,13 +141,12 @@ equations that apply along specific lines, i.e., characteristics lines
 Headloss in Pipes
 ^^^^^^^^^^^^^^^^^
 
-Steady/ quasi-steady friction model
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Steady friction model
+~~~~~~~~~~~~~~~~~~~~~
 TSNetPlus adopts Darcy-Weisbach equation to compute head loss, regardless of the
-friction method defined in the EPANET .inp file. This package computes
-Darcy-Weisbach coefficients (:math:`f`) based on the head loss per unit length
-(:math:`{h_f}_0`) and flow velocity (:math:`V_0`) in initial condition,
-using the following equation:
+friction method defined in the EPANET .inp file. In the default ``steady`` mode,
+the Darcy-Weisbach coefficient (:math:`f`) is calculated from initial head loss
+(:math:`{h_f}_0`) and velocity (:math:`V_0`):
 
 .. math::
     f = \frac{{h_f}_0}{V_0^2/2gD}
@@ -156,53 +155,157 @@ where
 :math:`D` is the pipe diameter,
 and :math:`g` is gravity acceleration.
 
-Subsequently, in transient simulation the headloss (:math:`h_f`) is calculated
-based on the following equation:
+The initial coefficient remains fixed during transient simulation, and the head
+loss gradient is:
 
 .. math::
-    h_f = f\frac{V^2}{2gD}
+    h_f = f\frac{V|V|}{2gD}
 
+The ``steady`` default and its initial-factor calculation are unchanged by the
+``quasi-steady`` option described below.
 
+Quasi-steady friction model
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``quasi-steady`` option updates the Darcy factor from the local Reynolds
+number and relative roughness at each pipe point. TSNetPlus uses
+:math:`\nu=1.004\times10^{-6}\,\mathrm{m^2/s}` and
+
+.. math::
+    Re = \frac{|V|D}{\nu}, \qquad \varepsilon_r = \frac{\varepsilon}{D},
+
+where :math:`V` is the signed velocity [m/s], :math:`D` is the pipe diameter
+[m], :math:`\nu` is kinematic viscosity [m\ :sup:`2`/s], and :math:`\varepsilon`
+is the input Darcy-Weisbach roughness length [m]. The factor follows the
+EPANET 2.2 regime convention [EPANET22]_:
+
+.. math::
+    f = \begin{cases}
+        64/Re, & 0 < Re < 2000,\\
+        f_{\mathrm{Dunlop}}(Re,\varepsilon_r), & 2000 < Re < 4000,\\
+        0.25\left[\log_{10}\left(\frac{\varepsilon_r}{3.7}
+        +\frac{5.74}{Re^{0.9}}\right)\right]^{-2}, & Re > 4000.
+    \end{cases}
+
+At :math:`Re=2000` the laminar expression is used, and at :math:`Re=4000` the
+turbulent Swamee--Jain expression is used. In the transition interval,
+:math:`f_{\mathrm{Dunlop}}` is EPANET's cubic interpolation from the Moody
+diagram (Dunlop, 1991); it is evaluated using EPANET's published coefficients
+rather than a linear interpolation. The signed resistance term in the MOC
+compatibility equations is proportional to :math:`fV|V|`, so flow reversal
+reverses the resistance sign. At :math:`V=0`, friction drag is exactly zero and
+no Reynolds-number division is performed.
+
+The transient initializer still derives the fixed ``steady`` coefficient from
+the initial head loss. Separately, it prepares a relative roughness for
+``quasi-steady`` mode. For nonzero initial flow, turbulent roughness is inverted
+from the initial factor; transition roughness is calibrated by a bounded
+numerical solve against the EPANET interpolation. This reproduces the initial
+factor where the selected correlation identifies a nonnegative roughness.
+Input roughness is treated as a Darcy-Weisbach length only when EPANET's
+hydraulic head-loss formula is explicitly ``D-W``. Hazen-Williams coefficients
+and networks whose head-loss formula cannot be established are treated as
+having no available Darcy roughness; no conversion is inferred. Roughness is
+not identifiable from a laminar factor, so TSNetPlus uses positive input Darcy
+roughness when available and otherwise assumes a smooth pipe for subsequent
+transitions. For initially zero-flow pipes, the same policy applies; when no
+positive Darcy roughness is available, the deterministic smooth-pipe
+assumption is used and the stored initial quasi-steady factor is 0.035. Since
+zero velocity has zero drag, that fallback factor does not create friction at
+the initial instant. Input Darcy-Weisbach roughness is an absolute length in
+metres.
+
+This is a quasi-steady model: it updates friction from the instantaneous local
+velocity and does not model frequency-dependent memory or wall viscoelasticity.
+The Bentley HAMMER documentation describes the same general roughness
+calibration/local-Reynolds-number policy [HAMMER-QS]_. It should not be
+interpreted as experimental validation of transient predictions.
 
 Unsteady friction model
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-In addition to the steady friction model, TSNetPlus includes the quasi-steady and
-the unsteady friction models.
-The head loss term (:math:`h_f`) can be expressed as a sum of steady/quasi-steady part
-(:math:`{h_f}_s`) and unsteady part (:math:`{h_f}_u`), i.e., :math:`h_f={h_f}_s+ {h_f}_u`.
-TSNetPlus incorporates the instantaneous acceleration-based model [VIBS06]_ to calcualte the
-unsteady friction:
+The active ``unsteady`` option combines the regime-aware quasi-steady Darcy
+friction described above with the Vítkovský-modified Brunone
+instantaneous-acceleration-based (IAB) source [BRUNONE2000]_, [BERGANT2001]_,
+[VIBS06]_. The IAB contribution is a friction head-loss gradient, not a head
+loss in metres:
 
 .. math::
-    {h_f}_u = \frac{k_u}{2g} \left( \frac{\partial V}{\partial t} + a \cdot \mbox{sign}(V) \left| \frac{\partial V}{\partial x}\right| \right)
+    J_u = \frac{k}{2g}
+    \left(
+    \frac{\partial V}{\partial t}
+    - a\,\operatorname{sign}(V)
+    \left|\frac{\partial V}{\partial x}\right|
+    \right),
+    \qquad
+    k = \frac{\sqrt{C^*}}{2}.
 
 where
-:math:`{h_f}_u` is the head loss per unit length due to unsteady friction,
-:math:`\frac{\partial V}{\partial t}` is the local instantaneous acceleration,
-:math:`\frac{\partial V}{\partial x}` is the convective instantaneous acceleration, and
-:math:`k_u` is Brunone's friction coefficient, which can be analytically determined using
-Vardy's sheer decay coefficient (:math:`C^*`) [VABR95]_:
+:math:`J_u` is dimensionless (head loss per unit pipe length),
+:math:`V` is signed pipe velocity [m/s],
+:math:`t` is time [s],
+:math:`x` is distance along the pipe's declared coordinate direction [m],
+:math:`a` is wave speed [m/s], and :math:`g` is gravitational acceleration
+[m/s\ :sup:`2`]. The temporal and spatial accelerations are estimated from
+adjacent time levels and a local MOC spatial stencil. Temporal acceleration is
+zero on the first step, which starts from steady initial conditions.
 
 .. math::
-    k_u = \frac{C^*}{2}
+    C^* = \begin{cases}
+        0.00476, & Re \leq 2000,\\
+        \dfrac{7.41}{Re^{\log_{10}(14.3/Re^{0.05})}}, & Re > 2000.
+    \end{cases}
 
-.. math::
-    C^* = \left\{ \begin{array}{rl}
-        0.00476 & \mbox{laminar flow } (Re \leq 2000)\\
-        \frac{7.41}{Re^{\log{(14.3/Re^{0.05})}}} & \mbox{turbulent flow } (Re > 2000)
-    \end{array} \right.
+The turbulent coefficient follows Vardy's shear-decay relation [VABR95]_.
+HAMMER's unsteady-friction guidance also describes this coefficient
+[HAMMER-UNSTEADY]_.
 
-TSNetPlus allows the user to choose the friction model using TSNetPlus API simply by specifying
-the friction model to be used in :class:`~tsnetplus.simulation.MOCSimulator`.
-The friction argument can take three values: 'steady', 'quasi-steady', and 'unsteady':
+The transient compatibility equations integrate this source over a time step:
+its velocity increment is :math:`g\Delta t J_u`. The characteristic's own
+compatibility sign is applied consistently to head and velocity updates,
+including dead-end boundaries. The quasi-steady term uses the same
+regime-aware Darcy factor and roughness calibration as ``quasi-steady`` mode.
+Zero and reversed flow use a defined sign convention; no division by velocity
+is required.
+
+The API selector is the ``friction`` argument to
+:class:`~tsnetplus.simulation.MOCSimulator`:
 
 .. code:: python
 
     results_obj = 'Tnet3' # name of the object for saving simulation results
-    friction = 'unsteady' # or "steady" or "quasi-steady", by default "steady"
+    friction = 'unsteady' # "steady" is the default; "quasi-steady" is also available
     tm = tsnetplus.simulation.MOCSimulator(tm, results_obj, friction)
 
+The former implementation remains available as
+``friction="unsteady_legacy"`` for reproducing older TSNet Plus simulations.
+Selecting it emits a ``DeprecationWarning``. It retains the former
+empirical quasi-steady factor, acceleration sign, and unintegrated IAB term; it
+is scientifically superseded and should not be selected for new analyses.
+
+This implementation adopts the laminar coefficient :math:`C^*=0.00476` from
+the appendix implementation by Jensen et al. (2018), which is also used in the
+TSNet Plus reference implementation [JENSEN2018]_. The main-text equation in
+that paper prints
+:math:`0.000476`, a factor of ten smaller; this implementation follows the
+appendix value. This is a software/modeling choice, not evidence that the IAB
+model is experimentally accurate for every pipe or transient. The IAB model is
+local in time and space and does not include convolution-based frequency
+dependence, wall viscoelasticity, or experimental calibration
+[ABDELDAYEM2021]_, [ZIELKE1968]_.
+Model selection remains application-specific; see Bentley's transient-friction
+selection guidance [HAMMER-SELECT]_.
+
+Run the formula and maintained-kernel regression tests from the repository root
+with:
+
+.. code:: console
+
+    python -m pytest -q tests/test_friction.py tests/test_WMOC.py
+
+Kernel agreement is code-to-code verification; it is not independent
+experimental validation. TSNet Plus's reference-kernel structure and the
+distributed/vectorized MOC context are described by [PTSNET22]_ and [DVMOC22]_.
 
 Pressure-driven Demand
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -481,14 +584,15 @@ Detailed descriptions about different boundary conditions are discussed in the n
    MOC characteristic grids in x-t plane for two adjacent computational units
 
 
-Steady/quasi-steady Friction Model
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Steady Friction Compatibility
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The solution of the compatibility equations is achieved by integrating
 the above equations along specific characteristic lines of the numerical grid,
 which are solved to compute the head and flow velocity, :math:`H_i^t,V_i^t`,
 at new point in time and space given that the conditions at the previous time step are known.
-The two characteristic equations describing the hydraulic transients with steady friction model
+The two characteristic equations describing the hydraulic transients with the
+fixed-factor ``steady`` model
 (:math:`h_f = {h_f}_s = f\frac{V^2}{2gD}`) are discretized and formulated as:
 
 
@@ -556,23 +660,13 @@ in :numref:`MOC_grid` as follows:
 Unsteady Friction Model
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-The local (:math:`\frac{\partial{V}}{\partial{x}}`)
-and convective instantaneous (:math:`\frac{\partial{V}}{\partial{t}}`)acceleration terms
-are approximated using finite-difference schemes
-on the characteristic grid, as shown in :numref:`MOC_grid_unsteady`.
-The explicit fist-order finite difference scheme is implemented such that the computation
-of the acceleration terms does not interact with adjacent computational sections,
-thus preserving the original structure of the MOC scheme.
-Mathematically, the acceleration terms along positive and negative characteristic lines can
-be represented as:
-
-.. math::
-    C^+: & \frac{\partial{V}}{\partial{t}}^+ = \frac{V_1^{t-1}-V_1^{t-2}}{\Delta t}
-        & \frac{\partial{V}}{\partial{x}}^+ = \frac{V_2^{t-1}-V_1^{t-1}}{\Delta x} \\
-    C^-: & \frac{\partial{V}}{\partial{t}}^- = \frac{V_4^{t-1}-V_4^{t-2}}{\Delta t}
-        & \frac{\partial{V}}{\partial{x}}^- = \frac{V_4^{t-1}-V_3^{t-1}}{\Delta x}
-
-
+The first-order temporal and spatial differences are evaluated from adjacent
+stored velocity states using the local pipe stencil illustrated in
+:numref:`MOC_grid_unsteady`. They require only the current point and its local
+neighbor values; no full velocity history or network-wide gather is introduced.
+The initial temporal acceleration is zero. At each subsequent update, the
+acceleration source is evaluated explicitly and passed to the characteristic
+compatibility calculation with the appropriate characteristic sign.
 
 .. _MOC_grid_unsteady:
 .. figure:: figures/MOC_grid_unsteady.png
@@ -581,35 +675,28 @@ be represented as:
 
    MOC characteristic grid with finite difference unsteady friction
 
-Subsequently, the formulation of unsteady friction can be incorporated into
-the compatibility equations with
-additional terms describing the instantaneous acceleration-based unsteady friction model,
-as below:
+The friction source used by each characteristic update is the sum of the
+quasi-steady Darcy gradient :math:`J_s=fV|V|/(2gD)` and the IAB gradient
+:math:`J_u` defined above. The IAB part contributes
+:math:`g\Delta t J_u` to the velocity compatibility increment (not
+:math:`J_u` directly). The same increment is used in both head and velocity
+updates, including at dead ends. The signs in the compatibility equations
+depend on the characteristic direction and pipe coordinate convention.
 
-
-.. math::
-    :label: com_unsteady
-
-    C+:  \qquad {}(V_i^t - V_{i-1}^{t-1}) + \frac{g}{a} (H_i^{t} - H_{i-1}^{t-1} )
-            + \frac{g}{a} \Delta t V_{i-1}^{t-1}\sin\alpha
-            + \frac{f\Delta x}{2D}V_{i-1}^{t-1} |V_{i-1}^{t-1}|\\
-            + \frac{k_u}{2g} \left[ (V_{i-1}^{t-1} - V_{i-1}^{t-2}) +
-            \mbox{sign}(V_{i-1}^{t-1}) \left|V_i^{t-1} - V_{i-1}^{t-1} \right| \right] = 0\\
-    C-:  \qquad {} (V_i^t - V_{i+1}^{t-1}) - \frac{g}{a} (H_i^{t} - H_{i+1}^{t-1} )
-            + \frac{g}{a} \Delta t V_{i+1}^{t-1}\sin\alpha
-            - \frac{f\Delta x}{2D}V_{i+1}^{t-1} |V_{i+1}^{t-1}|\\
-            - \frac{k_u}{2g} \left[ (V_{i+1}^{t-1} - V_{i+1}^{t-2}) +
-            \mbox{sign}(V_{i+1}^{t-1}) \left|V_{i+1}^{t-1} - V_{i}^{t-1} \right| \right]  = 0
+The former discretization is retained only under ``unsteady_legacy`` for
+reproducibility; its unintegrated, sign-uncorrected acceleration term is not
+the active formulation.
 
 
 Boundary Conditions
 """""""""""""""""""
 
-Boundary conditions are required to characterize the devices or discontinuities,
-such as such as tanks, junctions, valves,  pumps, leaks and bursts, between two computational units.
+Boundary conditions characterize devices or discontinuities, such as tanks,
+junctions, valves, pumps, leaks, and bursts, between computational units.
 Supplemented by the boundary conditions specifying the relations between :math:`H_2 ^t, H_3^t, V_2^t, V_3^t` as
 in :numref:`MOC_grid` or :numref:`MOC_grid_unsteady`,
-the compatibility equations (:eq:`com_steady` or :eq:`com_unsteady`)
+the steady compatibility equations (:eq:`com_steady`) or the friction
+formulations described above
 can then be solved to obtain :math:`H_2 ^t, H_3^t, V_2^t`, and :math:`V_3^t`.
 The following sections discuss the boundary conditions for devices and discontinuities in detail.
 

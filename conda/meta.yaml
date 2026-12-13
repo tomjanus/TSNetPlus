@@ -25,6 +25,7 @@ requirements:
     - matplotlib
     - plotly
     - wntr
+    - six
     - networkx
     - rich
 

@@ -19,7 +19,7 @@ The software includes the capability to:
 * Operate valves and pumps
 * Add disruptive events including pipe bursts and leaks
 * Model open and closed surge tanks
-* Choose between steady, quasi-steady, and unsteady friction models
+* See :doc:`transient` for the supported friction models and their limitations
 * Perform transient simulation using Method of characteristics (MOC) techniques
 * Choose the simulation kernel (pure Python or Numba) to trade speed for
   numerical precision

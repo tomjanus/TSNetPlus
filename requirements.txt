@@ -4,5 +4,6 @@ scipy
 matplotlib
 plotly
 wntr
+six
 networkx
 rich

@@ -14,6 +14,7 @@ for different grid configurations, including:
 from __future__ import print_function
 import numpy as np
 import warnings
+from ..friction import quasi_steady_factor
 
 def Reynold(V, D):
     """ Calculate Reynold number
@@ -51,13 +52,11 @@ def quasi_steady_friction_factor(Re, KD):
         quasi-steady friction factor
     """
 
-    a = -1.8*np.log10(6.9/Re + KD)
-    f = (1./a)**2.
-    return f
+    return quasi_steady_factor(Re, KD)
 
 
 def unsteady_friction(Re, dVdt, dVdx, V, a, g):
-    """ Calculate unsteady friction
+    """Return the Vítkovský-modified Brunone head-loss gradient [m/m].
 
     Parameters
     ----------
@@ -77,20 +76,29 @@ def unsteady_friction(Re, dVdt, dVdx, V, a, g):
     Returns
     -------
     Ju : float
-        unsteady friction factor
+        friction head-loss gradient (dimensionless)
     """
 
-    # calculate Vardy's shear decay coefficient (C)
-    if Re< 2000: # laminar flow
+    if Re <= 2000.0:
+        C = 0.00476
+    else:
+        C = 7.41 / Re**(np.log10(14.3 / Re**0.05))
+    k = np.sqrt(C) / 2.0
+    return k / (2.0 * g) * (
+        dVdt - a * np.sign(V) * np.abs(dVdx)
+    )
+
+
+def unsteady_friction_legacy(Re, dVdt, dVdx, V, a, g):
+    """Return the superseded unsteady friction gradient used by older releases."""
+    if Re < 2000.0:
         C = 4.76e-3
     else:
-        C = 7.41 / Re**(np.log10(14.3/Re**0.05))
-
-    # calculate Brunone's friction coefficient
-    k = np.sqrt(C)/2.
-    " TO DO: check the sign of unsteady friction"
-    Ju = k/g/2.* (dVdt + a* np.sign(V) * np.abs(dVdx))
-    return Ju
+        C = 7.41 / Re**(np.log10(14.3 / Re**0.05))
+    k = np.sqrt(C) / 2.0
+    return k / (2.0 * g) * (
+        dVdt + a * np.sign(V) * np.abs(dVdx)
+    )
 
 def cal_friction(friction, f, D, V, KD, dt, dVdt, dVdx, a, g ):
     """ Calculate friction term
@@ -122,24 +130,40 @@ def cal_friction(friction, f, D, V, KD, dt, dVdt, dVdx, a, g ):
     Returns
     -------
     float
-        total friction, including steady and unsteady
+        MOC velocity increment due to steady/quasi-steady and unsteady friction [m/s]
     """
-    tol = 1
-
     if friction == 'steady':
         Ju = 0
         Js = f*dt/2./D*V*abs(V) #steady friction
-    else:
+    elif friction == 'quasi-steady':
         Re = Reynold(V, D)
-        if Re < tol:
-            Js = 0
+        if V == 0:
+            Js = 0.0
         else:
             f = quasi_steady_friction_factor(Re, KD)
             Js = f*dt/2./D*V*abs(V)
-        if friction == 'quasi-steady':
-            Ju = 0
-        elif friction == 'unsteady':
-            Ju = unsteady_friction(Re, dVdt, dVdx, V, a, g)
+        Ju = 0.0
+    elif friction == 'unsteady':
+        Re = Reynold(V, D)
+        if V == 0:
+            Js = 0.0
+        else:
+            f = quasi_steady_friction_factor(Re, KD)
+            Js = f * dt / (2.0 * D) * V * abs(V)
+        Ju = unsteady_friction(Re, dVdt, dVdx, V, a, g)
+        return Js + g * dt * Ju
+    elif friction == 'unsteady_legacy':
+        Re = Reynold(V, D)
+        if Re < 1:
+            Js = 0.0
+        else:
+            # Preserve the pre-existing quasi-steady contribution in unsteady mode.
+            r = -1.8*np.log10(6.9/Re + KD)
+            f = 1.0 / (r * r)
+            Js = f*dt/2./D*V*abs(V)
+        Ju = unsteady_friction_legacy(Re, dVdt, dVdx, V, a, g)
+    else:
+        raise ValueError(f"Invalid friction model: {friction}")
     return Ju + Js
 
 def cal_Cs( link1, link2, H1, V1, H2, V2, s1, s2, g, dt,
@@ -205,7 +229,12 @@ def cal_Cs( link1, link2, H1, V1, H2, V2, s1, s2, g, dt,
     A1 = [np.pi * D1[i]**2. / 4.  for i in range(len(link1))]   # m^2
     C1 = np.zeros((len(link1),2), dtype=np.float64)
     theta1 = [link1[i].theta for i in range((len(link1)))]
-    KD1 = [link1[i].roughness_height  for i in range(len(link1))]
+    KD1 = [
+        getattr(link1[i], "quasi_steady_roughness_height", link1[i].roughness_height)
+        if friction in ("quasi-steady", "unsteady")
+        else link1[i].roughness_height
+        for i in range(len(link1))
+    ]
 
     for i in range(len(link1)):
         # J = f1[i]*dt/2./D1[i]*V1[i]*abs(V1[i])
@@ -221,7 +250,12 @@ def cal_Cs( link1, link2, H1, V1, H2, V2, s1, s2, g, dt,
     A2 = [np.pi * D2[i]**2. / 4.  for i in range(len(link2))]  # m^2
     C2 = np.zeros((len(link2),2),dtype=np.float64)
     theta2 = [link2[i].theta for i in range((len(link2)))]
-    KD2 = [link2[i].roughness_height  for i in range(len(link2))]
+    KD2 = [
+        getattr(link2[i], "quasi_steady_roughness_height", link2[i].roughness_height)
+        if friction in ("quasi-steady", "unsteady")
+        else link2[i].roughness_height
+        for i in range(len(link2))
+    ]
 
     for i in range(len(link2)):
         # J = f2[i]*dt/2./D2[i]*V2[i]*abs(V2[i])
@@ -268,9 +302,10 @@ def inner_node_unsteady(link, H0, V0, dt, g, dVdx, dVdt):
     a = link.wavev        # m/s
     # A = np.pi * D**2. / 4.  # m^2
     theta = link.theta
-    KD = link.roughness_height
+    KD = getattr(
+        link, "quasi_steady_roughness_height", link.roughness_height
+    )
     ga = g/a
-    tol = 1e-1
     for i in range(1,len(H0)-1):
         V1 = V0[i-1]; H1 = H0[i-1]
         V2 = V0[i+1]; H2 = H0[i+1]
@@ -278,29 +313,60 @@ def inner_node_unsteady(link, H0, V0, dt, g, dVdx, dVdt):
         dVdt1 = dVdt[i-1] ; dVdt2 = dVdt[i+1]
         C = np.zeros((2,1), dtype=np.float64)
 
-        Re = Reynold(V1, D)
-        if Re <tol:
-            Js =  0
-        else:
-            f = quasi_steady_friction_factor(Re, KD)
-            Js = f*dt/2./D*V1*abs(V1)
-        Ju = unsteady_friction(Re, dVdt1, dVdx1, V1, a, g)
-        J1 = Js +Ju
+        J1 = cal_friction(
+            "unsteady", f, D, V1, KD, dt, dVdt1, dVdx1, a, g
+        )
         C[0,0] = V1 + ga*H1 - J1 + ga* dt *V1*theta
 
-        Re = Reynold(V2, D)
-        if Re < tol:
-            Js =  0
-        else:
-            f = quasi_steady_friction_factor(Re, KD)
-            Js = f*dt/2./D*V2*abs(V2)
-        Ju = unsteady_friction(Re, dVdt2, dVdx2, V2, a, g)
-        J2 = Js +Ju
+        J2 = cal_friction(
+            "unsteady", f, D, V2, KD, dt, dVdt2, dVdx2, a, g
+        )
         C[1,0] = -V2+ ga*H2 + J2 + ga* dt *V2*theta
 
         HP[i] = (C[0,0] + C[1,0]) / 2./ga
         VP[i] = np.float64(-C[1,0]+ ga*HP[i])
 
+    return HP[1:-1], VP[1:-1]
+
+
+def inner_node_unsteady_legacy(link, H0, V0, dt, g, dVdx, dVdt):
+    """Apply the pre-correction unsteady equations for reproducibility."""
+    HP = np.zeros(len(H0))
+    VP = np.zeros(len(V0))
+    f = link.roughness
+    D = link.diameter
+    a = link.wavev
+    theta = link.theta
+    KD = link.roughness_height
+    ga = g / a
+    for i in range(1, len(H0) - 1):
+        V1, H1 = V0[i - 1], H0[i - 1]
+        V2, H2 = V0[i + 1], H0[i + 1]
+        dVdx1, dVdx2 = dVdx[i - 1], dVdx[i]
+        dVdt1, dVdt2 = dVdt[i - 1], dVdt[i + 1]
+        Re1 = Reynold(V1, D)
+        if Re1 < 0.1:
+            Js1 = 0.0
+        else:
+            r1 = -1.8 * np.log10(6.9 / Re1 + KD)
+            Js1 = 1.0 / (r1 * r1) * dt / (2.0 * D) * V1 * abs(V1)
+        J1 = Js1 + unsteady_friction_legacy(
+            Re1, dVdt1, dVdx1, V1, a, g
+        )
+        C0 = V1 + ga * H1 - J1 + ga * dt * V1 * theta
+
+        Re2 = Reynold(V2, D)
+        if Re2 < 0.1:
+            Js2 = 0.0
+        else:
+            r2 = -1.8 * np.log10(6.9 / Re2 + KD)
+            Js2 = 1.0 / (r2 * r2) * dt / (2.0 * D) * V2 * abs(V2)
+        J2 = Js2 + unsteady_friction_legacy(
+            Re2, dVdt2, dVdx2, V2, a, g
+        )
+        C1 = -V2 + ga * H2 + J2 + ga * dt * V2 * theta
+        HP[i] = (C0 + C1) / (2.0 * ga)
+        VP[i] = -C1 + ga * HP[i]
     return HP[1:-1], VP[1:-1]
 
 def inner_node_quasisteady(link, H0, V0, dt, g):
@@ -335,9 +401,8 @@ def inner_node_quasisteady(link, H0, V0, dt, g):
     D = link.diameter      # m
     a = link.wavev        # m/s
     theta = link.theta
-    KD = link.roughness_height
+    KD = getattr(link, "quasi_steady_roughness_height", link.roughness_height)
     ga = g/a
-    tol = 1e-1
 
     for i in range(1,len(H0)-1):
         V1 = V0[i-1]; H1 = H0[i-1]
@@ -345,14 +410,14 @@ def inner_node_quasisteady(link, H0, V0, dt, g):
         C = np.zeros((2,1), dtype=np.float64)
 
         Re = Reynold(V1, D)
-        if Re < tol:
+        if V1 == 0:
             J1 = 0
         else:
             f = quasi_steady_friction_factor(Re, KD)
             J1 = f*dt/2./D*V1*abs(V1)
 
         Re = Reynold(V2, D)
-        if Re < tol:
+        if V2 == 0:
             J2 = 0
         else:
             f = quasi_steady_friction_factor(Re, KD)
@@ -834,12 +899,20 @@ def dead_end(linkp, H1, V1, elev, nn, a, g, f, D, dt,
 
     A = np.pi/4. * linkp.diameter**2.
     J = cal_friction(friction, f, D, V1, KD, dt, dVdt1, dVdx1, a, g )
+    velocity_friction = (
+        f * dt / (2.0 * D) * V1 * abs(V1)
+        if friction == "unsteady_legacy"
+        else J
+    )
     if nn == 0: # dead end is the start node of a pipe
         k = linkp.start_node.demand_coeff + linkp.start_node.emitter_coeff
         aq = 1
         bq = -a/g*k/A
         # cq = a/g *V1 - a/g*f*dt/(2.*D)*V1*abs(V1) - H1 - g/a*dt*V1*linkp.theta + elev
-        cq = a/g *V1 - a/g*J - H1 - g/a*dt*V1*linkp.theta + elev
+        cq = (
+            a / g * V1 - a / g * J - H1
+            - g / a * dt * V1 * linkp.theta + elev
+        )
         # solve the quadratic equation
         delta = bq**2. - 4.*aq*cq
         if delta >= 0:
@@ -853,13 +926,19 @@ def dead_end(linkp, H1, V1, elev, nn, a, g, f, D, dt,
             HP = HP**2. +elev
             warnings.warn("""The quadratic equation has no real solution (dead end).
                             The results might not be accurate.""")
-        VP = V1 - g/a*H1 - f*dt/(2.*D)*V1*abs(V1) + g/a*HP - g/a*dt*V1*linkp.theta
+        VP = (
+            V1 - g / a * H1 - velocity_friction
+            + g / a * HP - g / a * dt * V1 * linkp.theta
+        )
     else : # dead end is the end node of a pipe
         k = linkp.end_node.demand_coeff + linkp.end_node.emitter_coeff
         aq = 1
         bq = a/g*k/A
         # cq = -a/g *V1 + a/g*f*dt/(2.*D)*V1*abs(V1) - H1 - g/a*dt*V1*linkp.theta + elev
-        cq = -a/g *V1 + a/g*J - H1 - g/a*dt*V1*linkp.theta + elev
+        cq = (
+            -a / g * V1 + a / g * J - H1
+            - g / a * dt * V1 * linkp.theta + elev
+        )
         # solve the quadratic equation
         delta = bq**2. - 4.*aq*cq
         if delta >= 0:
@@ -873,7 +952,10 @@ def dead_end(linkp, H1, V1, elev, nn, a, g, f, D, dt,
             HP = HP**2. + elev
             warnings.warn("The quadratic equation has no real solution (dead end).\
 The results might not be accurate.")
-        VP = V1 + g/a *H1 - f*dt/(2.*D)*V1*abs(V1) - g/a*HP + g/a*dt*V1*linkp.theta
+        VP = (
+            V1 + g / a * H1 - velocity_friction
+            - g / a * HP + g / a * dt * V1 * linkp.theta
+        )
     return HP,VP
 
 def rev_end( H2, V2, H, nn, a, g, f, D, dt,
