@@ -59,7 +59,9 @@ distribution networks. The software includes capabilities to:
 * Generate transient events by operating valves and pumps
 * Add disruptive events including pipe bursts and leakages
 * Add surge protection devices
-* Choose between steady, quasi-steady, and unsteady friction models
+* Choose steady, quasi-steady, or corrected unsteady friction; the deprecated
+  ``unsteady_legacy`` selector is retained for reproducing older simulations
+  (see ``docs/transient.rst`` for model details and limitations)
 * Perform transient simulation using MOC method
 * Select the simulation kernel (pure Python or Numba)
 * Visualize results

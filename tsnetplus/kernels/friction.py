@@ -26,7 +26,6 @@ def quasi_steady_factor(reynolds: float, relative_roughness: float) -> float:
         return 0.25 / math.log10(argument) ** 2
 
     # Dunlop's cubic interpolation from the Moody diagram used by EPANET.
-    aa = -1.5634601348517065795
     ab = 0.00328895476345399058690
     ac = -0.00514214965799093883760
     y2 = relative_roughness / 3.7 + ab

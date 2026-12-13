@@ -584,14 +584,15 @@ Detailed descriptions about different boundary conditions are discussed in the n
    MOC characteristic grids in x-t plane for two adjacent computational units
 
 
-Steady/quasi-steady Friction Model
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Steady Friction Compatibility
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The solution of the compatibility equations is achieved by integrating
 the above equations along specific characteristic lines of the numerical grid,
 which are solved to compute the head and flow velocity, :math:`H_i^t,V_i^t`,
 at new point in time and space given that the conditions at the previous time step are known.
-The two characteristic equations describing the hydraulic transients with steady friction model
+The two characteristic equations describing the hydraulic transients with the
+fixed-factor ``steady`` model
 (:math:`h_f = {h_f}_s = f\frac{V^2}{2gD}`) are discretized and formulated as:
 
 
@@ -690,11 +691,12 @@ the active formulation.
 Boundary Conditions
 """""""""""""""""""
 
-Boundary conditions are required to characterize the devices or discontinuities,
-such as such as tanks, junctions, valves,  pumps, leaks and bursts, between two computational units.
+Boundary conditions characterize devices or discontinuities, such as tanks,
+junctions, valves, pumps, leaks, and bursts, between computational units.
 Supplemented by the boundary conditions specifying the relations between :math:`H_2 ^t, H_3^t, V_2^t, V_3^t` as
 in :numref:`MOC_grid` or :numref:`MOC_grid_unsteady`,
-the compatibility equations (:eq:`com_steady` or :eq:`com_unsteady`)
+the steady compatibility equations (:eq:`com_steady`) or the friction
+formulations described above
 can then be solved to obtain :math:`H_2 ^t, H_3^t, V_2^t`, and :math:`V_3^t`.
 The following sections discuss the boundary conditions for devices and discontinuities in detail.
 

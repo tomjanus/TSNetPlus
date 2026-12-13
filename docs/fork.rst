@@ -12,12 +12,13 @@ TSNetPlus is a fork of `TSNet <https://github.com/glorialulu/TSNet>`_, the
 open-source Python package for transient simulation in water distribution
 networks developed at the WATSUP group, University of Texas at Austin.
 
-The transient simulation model, the network representation, the transient
-event handling (valve operations, pump shutdowns, bursts and leaks) and the
-friction models are those of TSNet. The purpose of the fork is to make the
-transient simulation substantially faster without changing what the user of
-the package has to write, and to make the numerical kernels swappable so that
-speed and numerical precision can be traded explicitly.
+The transient simulation model, network representation, and event handling
+(valve operations, pump shutdowns, bursts and leaks) originate in TSNet. The
+friction formulations have since been revised; see :doc:`transient` for the
+current models, assumptions, and limitations. The purpose of the fork is to
+make the transient simulation substantially faster without changing what the
+user of the package has to write, and to make the numerical kernels swappable
+so that speed and numerical precision can be traded explicitly.
 
 TSNetPlus is distributed under the same MIT licence as TSNet and retains the
 original copyright notice (see ``LICENSE``).
@@ -127,5 +128,5 @@ What did not change
 * The Method of Characteristics (MOC) formulation of the transient simulation.
 * The network model built from EPANET INP files.
 * The supported transient events and the way they are specified.
-* The available friction models (steady, quasi-steady and unsteady).
+* Friction model details are documented in :doc:`transient`.
 * The MIT licence and the original copyright notice.

@@ -63,7 +63,6 @@ def quasi_steady_friction_factor(Re: float, KD: float) -> float:
         argument = KD / 3.7 + 5.74 / Re**0.9
         return 0.25 / np.log10(argument) ** 2
 
-    aa = -1.5634601348517065795
     ab = 0.00328895476345399058690
     ac = -0.00514214965799093883760
     y2 = KD / 3.7 + ab
