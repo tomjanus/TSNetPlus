@@ -202,14 +202,18 @@ the initial head loss. Separately, it prepares a relative roughness for
 from the initial factor; transition roughness is calibrated by a bounded
 numerical solve against the EPANET interpolation. This reproduces the initial
 factor where the selected correlation identifies a nonnegative roughness.
-Roughness is not identifiable from a laminar factor, so TSNetPlus uses the
-input Darcy roughness when positive and otherwise assumes a smooth pipe for
-subsequent transitions. For initially zero-flow pipes, the same input-roughness
-policy is used; when no positive input roughness is available, the deterministic
-smooth-pipe assumption is used and the stored initial quasi-steady factor is
-0.035. Since zero velocity has zero drag, that fallback factor does not create
-friction at the initial instant. Input roughness is assumed to be a Darcy
-absolute roughness length in metres.
+Input roughness is treated as a Darcy-Weisbach length only when EPANET's
+hydraulic head-loss formula is explicitly ``D-W``. Hazen-Williams coefficients
+and networks whose head-loss formula cannot be established are treated as
+having no available Darcy roughness; no conversion is inferred. Roughness is
+not identifiable from a laminar factor, so TSNetPlus uses positive input Darcy
+roughness when available and otherwise assumes a smooth pipe for subsequent
+transitions. For initially zero-flow pipes, the same policy applies; when no
+positive Darcy roughness is available, the deterministic smooth-pipe
+assumption is used and the stored initial quasi-steady factor is 0.035. Since
+zero velocity has zero drag, that fallback factor does not create friction at
+the initial instant. Input Darcy-Weisbach roughness is an absolute length in
+metres.
 
 This is a quasi-steady model: it updates friction from the instantaneous local
 velocity and does not model frequency-dependent memory or wall viscoelasticity.

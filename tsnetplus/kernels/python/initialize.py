@@ -53,7 +53,8 @@ def _calculate_roughness_coefficient(
         v_init: float,
         hl_init: float,
         dw_coeff_max: float = DW_COEFF_MAX,
-        dw_coeff_default: float = DW_COEFF_DEFAULT) -> None:
+        dw_coeff_default: float = DW_COEFF_DEFAULT,
+        headloss_method: str | None = None) -> None:
     """Calculate the D-W roughness coefficient based on initial conditions.
 
     Parameters
@@ -73,9 +74,13 @@ def _calculate_roughness_coefficient(
     roughness_height attributes.
     """
 
-    if not hasattr(pipe, "_tsnetplus_input_darcy_roughness"):
-        pipe._tsnetplus_input_darcy_roughness = pipe.roughness
-    input_roughness = pipe._tsnetplus_input_darcy_roughness
+    if not hasattr(pipe, "_tsnetplus_input_roughness"):
+        pipe._tsnetplus_input_roughness = pipe.roughness
+    input_roughness = (
+        pipe._tsnetplus_input_roughness
+        if str(headloss_method).upper() == "D-W"
+        else None
+    )
 
     if abs(v_init) >= DW_VELOCITY_TOLERANCE and hl_init >= DW_HEAD_TOLERANCE:
         roughness = hl_init / (pipe.length/pipe.diameter) / (v_init**2/2/ST_GRAVITY)
@@ -420,6 +425,7 @@ def _initialize_pipe(
     flowrate,
     velocity,
     demand,
+    headloss_method,
 ) -> None:
     """Calculate and store initial conditions for one pipe."""
 
@@ -519,7 +525,8 @@ def _initialize_pipe(
         v_init=velocity_profile[0],
         hl_init=head_loss,
         dw_coeff_max=DW_COEFF_MAX,
-        dw_coeff_default=DW_COEFF_DEFAULT
+        dw_coeff_default=DW_COEFF_DEFAULT,
+        headloss_method=headloss_method,
     )
 
 
@@ -655,6 +662,7 @@ def initialize(tm: TransientModel, t0: float, engine: Engine='DD') -> TransientM
             flowrate=flowrate,
             velocity=velocity,
             demand=demand,
+            headloss_method=getattr(tm.options.hydraulic, "headloss", None),
         )
 
     pump_operating_points(tm)

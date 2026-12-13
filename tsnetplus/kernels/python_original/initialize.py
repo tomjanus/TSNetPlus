@@ -144,7 +144,12 @@ def initialize(tm, t0, engine='DD'):
         # calculate roughness coefficient
         Vp = V[0]
         hl = abs(Hs - He)
-        pipe = cal_roughness_coef(pipe, Vp, hl )
+        pipe = cal_roughness_coef(
+            pipe,
+            Vp,
+            hl,
+            headloss_method=getattr(tm.options.hydraulic, "headloss", None),
+        )
 
     # set initial conditions as a new attribute to TransientModel
     tm.initial_head = H
@@ -191,7 +196,7 @@ def cal_demand_coef(demand, pipe, Hs, He, t0=0.):
     pipe.end_node.demand_coeff = end_demand_coeff   # [m^3/s/(m H20)^(1/2)]
     return pipe
 
-def cal_roughness_coef(pipe, V, hl):
+def cal_roughness_coef(pipe, V, hl, headloss_method=None):
     """Calculate the D-W roughness coefficient based on initial conditions.
 
     Parameters
@@ -213,9 +218,13 @@ def cal_roughness_coef(pipe, V, hl):
     H_tol = 1e-3
     V_tol = 1e-5
 
-    if not hasattr(pipe, "_tsnetplus_input_darcy_roughness"):
-        pipe._tsnetplus_input_darcy_roughness = pipe.roughness
-    input_roughness = pipe._tsnetplus_input_darcy_roughness
+    if not hasattr(pipe, "_tsnetplus_input_roughness"):
+        pipe._tsnetplus_input_roughness = pipe.roughness
+    input_roughness = (
+        pipe._tsnetplus_input_roughness
+        if str(headloss_method).upper() == "D-W"
+        else None
+    )
 
     if abs(V) >= V_tol and hl >= H_tol:
         pipe.roughness = hl / (pipe.length/pipe.diameter) / (V**2/2/g)

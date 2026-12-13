@@ -10,15 +10,32 @@ import pytest
 from tsnetplus.kernels.python import solver as python_solver
 from tsnetplus.kernels.python_original import solver as original_solver
 from tsnetplus.kernels.python.initialize import _calculate_roughness_coefficient
+from tsnetplus.kernels.python_original.initialize import cal_roughness_coef
 from tsnetplus.kernels.friction import calibrate_quasi_steady_roughness
 from tsnetplus.kernels.constants import ST_GRAVITY
 
 
 SOLVERS = [python_solver, original_solver]
+INITIALIZERS = [
+    lambda pipe, method: _calculate_roughness_coefficient(
+        pipe, 0.0, 0.0, headloss_method=method
+    ),
+    lambda pipe, method: cal_roughness_coef(
+        pipe, 0.0, 0.0, headloss_method=method
+    ),
+]
 if importlib.util.find_spec("numba") is not None:
     from tsnetplus.kernels.numba import solver as numba_solver
+    from tsnetplus.kernels.numba.initialize import (
+        _calculate_roughness_coefficient as numba_calculate_roughness_coefficient,
+    )
 
     SOLVERS.append(numba_solver)
+    INITIALIZERS.append(
+        lambda pipe, method: numba_calculate_roughness_coefficient(
+            pipe, 0.0, 0.0, headloss_method=method
+        )
+    )
 
 
 def _epanet_reference(Re, relative_roughness):
@@ -139,7 +156,9 @@ def test_initializer_calibrates_nonzero_initial_factor(Re):
         initial_Re=Re,
     )
 
-    _calculate_roughness_coefficient(pipe, velocity, headloss)
+    _calculate_roughness_coefficient(
+        pipe, velocity, headloss, headloss_method="D-W"
+    )
 
     assert pipe.roughness == pytest.approx(expected_factor)
     assert pipe.quasi_steady_roughness_height == pytest.approx(
@@ -165,7 +184,29 @@ def test_laminar_and_zero_flow_roughness_fallbacks():
     ) == 0.0
 
 
-def test_zero_initial_flow_preserves_steady_factor_and_sets_quasi_roughness():
+@pytest.mark.parametrize("initializer", INITIALIZERS)
+@pytest.mark.parametrize("headloss_method", ["H-W", None])
+def test_non_darcy_roughness_is_not_used_as_darcy_roughness(
+    initializer, headloss_method
+):
+    pipe = SimpleNamespace(
+        name="hazen-williams-zero-flow",
+        roughness=130.0,
+        diameter=0.5,
+        length=100.0,
+        initial_Re=0.0,
+    )
+
+    initializer(pipe, headloss_method)
+
+    assert pipe.quasi_steady_roughness_height == 0.0
+    assert pipe.quasi_steady_initial_factor == pytest.approx(0.035)
+
+
+@pytest.mark.parametrize("initializer", INITIALIZERS)
+def test_zero_initial_flow_preserves_steady_factor_and_sets_quasi_roughness(
+    initializer,
+):
     pipe = SimpleNamespace(
         name="zero-flow",
         roughness=0.001,
@@ -173,7 +214,7 @@ def test_zero_initial_flow_preserves_steady_factor_and_sets_quasi_roughness():
         length=100.0,
         initial_Re=0.0,
     )
-    _calculate_roughness_coefficient(pipe, v_init=0.0, hl_init=0.0)
+    initializer(pipe, "D-W")
 
     # The steady-mode friction factor remains the pre-existing fixed fallback.
     assert pipe.roughness == pytest.approx(1e-6)
@@ -181,7 +222,10 @@ def test_zero_initial_flow_preserves_steady_factor_and_sets_quasi_roughness():
     assert np.isfinite(pipe.roughness_height)
 
 
-def test_zero_initial_flow_without_input_roughness_uses_smooth_fallback():
+@pytest.mark.parametrize("initializer", INITIALIZERS)
+def test_zero_initial_flow_without_input_roughness_uses_smooth_fallback(
+    initializer,
+):
     pipe = SimpleNamespace(
         name="zero-flow-smooth",
         roughness=0.0,
@@ -189,7 +233,7 @@ def test_zero_initial_flow_without_input_roughness_uses_smooth_fallback():
         length=100.0,
         initial_Re=0.0,
     )
-    _calculate_roughness_coefficient(pipe, v_init=0.0, hl_init=0.0)
+    initializer(pipe, "D-W")
 
     assert pipe.quasi_steady_roughness_height == 0.0
     assert pipe.quasi_steady_initial_factor == pytest.approx(0.035)
@@ -365,3 +409,90 @@ def test_unsteady_dead_end_uses_same_friction_increment_for_head_and_velocity(
         100.0 + head_sign * 1000.0 / ST_GRAVITY * increment
     )
     assert velocity == pytest.approx(0.0, abs=1e-12)
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("node_index", [0, 1])
+def test_legacy_dead_end_preserves_historical_velocity_friction(
+    solver, node_index
+):
+    endpoint = SimpleNamespace(demand_coeff=0.0, emitter_coeff=0.0)
+    pipe = SimpleNamespace(
+        diameter=0.1,
+        theta=0.0,
+        start_node=endpoint,
+        end_node=endpoint,
+    )
+    velocity_0 = 0.5
+    head_0 = 100.0
+    wave_speed = 1000.0
+    friction_factor = 0.03
+    diameter = 0.1
+    dt = 0.01
+    relative_roughness = 0.0002
+    dVdt = 2.0
+    dVdx = 1.5
+    args = (
+        pipe,
+        head_0,
+        velocity_0,
+        0.0,
+        node_index,
+        wave_speed,
+    )
+    if solver is original_solver:
+        args += (ST_GRAVITY,)
+    args += (
+        friction_factor,
+        diameter,
+        dt,
+        relative_roughness,
+        "unsteady_legacy",
+        dVdx,
+        dVdt,
+    )
+
+    head, velocity = solver.dead_end(*args)
+
+    reynolds = velocity_0 * diameter / 1.004e-6
+    legacy_factor = 1.0 / (
+        -1.8 * math.log10(6.9 / reynolds + relative_roughness)
+    ) ** 2
+    steady_increment = (
+        friction_factor * dt / (2.0 * diameter) * velocity_0 * abs(velocity_0)
+    )
+    if reynolds < 2000.0:
+        C_star = 0.00476
+    else:
+        C_star = 7.41 / reynolds ** math.log10(14.3 / reynolds**0.05)
+    legacy_unsteady_increment = (
+        math.sqrt(C_star) / 2.0 / (2.0 * ST_GRAVITY)
+        * (dVdt + wave_speed * abs(dVdx))
+    )
+    head_increment = (
+        legacy_factor * dt / (2.0 * diameter) * velocity_0 * abs(velocity_0)
+        + legacy_unsteady_increment
+    )
+    if node_index == 0:
+        expected_head = head_0 + wave_speed / ST_GRAVITY * (
+            head_increment - velocity_0
+        )
+        expected_velocity = (
+            velocity_0
+            - ST_GRAVITY / wave_speed * head_0
+            - steady_increment
+            + ST_GRAVITY / wave_speed * expected_head
+        )
+    else:
+        expected_head = head_0 + wave_speed / ST_GRAVITY * (
+            velocity_0 - head_increment
+        )
+        expected_velocity = (
+            velocity_0
+            + ST_GRAVITY / wave_speed * head_0
+            - steady_increment
+            - ST_GRAVITY / wave_speed * expected_head
+        )
+
+    assert head == pytest.approx(expected_head)
+    assert velocity == pytest.approx(expected_velocity)
