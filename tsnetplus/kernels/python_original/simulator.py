@@ -6,7 +6,7 @@ simulation for the given .inp file.
 """
 from __future__ import print_function
 from ...network import  topology
-from ..friction import warn_unsteady_legacy_deprecation
+from ..friction import build_iab_options, warn_unsteady_legacy_deprecation
 from .single import inner_pipe, left_boundary, right_boundary
 from ...utils import valve_curve, memo, print_time_delta
 from ...utils import calc_parabola_vertex
@@ -15,7 +15,13 @@ import warnings
 from datetime import datetime
 import pickle
 
-def MOCSimulator(tm, results_obj='results', friction='steady'):
+def MOCSimulator(
+        tm,
+        results_obj='results',
+        friction='steady',
+        iab_normalization='friction-factor',
+        iab_k=None,
+        iab_laminar_c_star=0.00476):
     """ MOC Main Function
 
     Parameters
@@ -27,12 +33,30 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
     friction: string, optional
         friction model: 'steady', 'quasi-steady', 'unsteady', or
         deprecated 'unsteady_legacy'; default is 'steady'
+    iab_normalization : string, optional
+        coefficient normalization of the active 'unsteady' model:
+        'friction-factor' (default, k/(2g)) or 'momentum-source' (k/g).
+        Validated at entry in every friction mode; it changes the
+        calculations only when friction='unsteady'.
+    iab_k : float or None, optional
+        constant IAB coefficient used for the whole run; None (default)
+        keeps the Reynolds-dependent value, 0.0 removes the IAB source so
+        that 'unsteady' reduces to 'quasi-steady'. Validated at entry in
+        every friction mode; it changes the calculations only when
+        friction='unsteady'.
+    iab_laminar_c_star : float, optional
+        laminar shear-decay coefficient C*, default 0.00476; 0.000476 is
+        accepted for sensitivity studies. Validated at entry in every
+        friction mode, even when iab_k is supplied, but it does not enter
+        the calculation of k while iab_k is given; it changes the
+        calculations only when friction='unsteady'.
     Returns
     ------
     tm : tsnet.network.model.TransientModel
             Simulated network
     """
     warn_unsteady_legacy_deprecation(friction)
+    iab = build_iab_options(iab_normalization, iab_k, iab_laminar_c_star)
     # determine network topology
     links1, links2, utype, dtype = topology(tm)
 
@@ -198,7 +222,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
                      [dVdt[abs(i)-1][a[np.sign(i)]] for i in links1[pn]],
                      [dVdx[abs(i)-1][b[np.sign(i)]] for i in links1[pn]],
                      [dVdt[abs(i)-1][a[np.sign(i)]] for i in links2[pn]],
-                     [dVdx[abs(i)-1][b[np.sign(i)]] for i in links2[pn]])
+                     [dVdx[abs(i)-1][b[np.sign(i)]] for i in links2[pn]], iab=iab)
                 # record results
                 pipe.start_node_velocity[ts] = VN[pn][0]
                 pipe.end_node_velocity[ts] = VN[pn][-1]
@@ -295,7 +319,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
                      utype[pn], dtype[pn],
                      friction, dVdt[pn], dVdx[pn],
                      [dVdt[abs(i)-1][a[np.sign(i)]] for i in links2[pn]],
-                     [dVdx[abs(i)-1][b[np.sign(i)]] for i in links2[pn]],)
+                     [dVdx[abs(i)-1][b[np.sign(i)]] for i in links2[pn]], iab=iab)
                 # record results
                 pipe.start_node_velocity[ts] = VN[pn][0]
                 pipe.end_node_velocity[ts] = VN[pn][-1]
@@ -391,7 +415,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
                      utype[pn], dtype[pn],
                      friction, dVdt[pn], dVdx[pn],
                      [dVdt[abs(i)-1][a[np.sign(i)]] for i in links1[pn]],
-                     [dVdx[abs(i)-1][b[np.sign(i)]] for i in links1[pn]],)
+                     [dVdx[abs(i)-1][b[np.sign(i)]] for i in links1[pn]], iab=iab)
                 # record results
                 pipe.start_node_velocity[ts] = VN[pn][0]
                 pipe.end_node_velocity[ts] = VN[pn][-1]

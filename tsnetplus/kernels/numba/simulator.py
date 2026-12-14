@@ -30,7 +30,7 @@ import pickle
 import numpy as np
 from rich.logging import RichHandler
 from ...network import  topology
-from ..friction import warn_unsteady_legacy_deprecation
+from ..friction import build_iab_options, warn_unsteady_legacy_deprecation
 from .single import inner_pipe, left_boundary, right_boundary
 from ...utils import valve_curve
 from ...utils import calc_parabola_vertex
@@ -123,7 +123,13 @@ def _record(pipe, ts, HN_p, VN_p,
 # Main
 # ---------------------------------------------------------------------------
 
-def MOCSimulator(tm, results_obj='results', friction='steady'):
+def MOCSimulator(
+        tm,
+        results_obj='results',
+        friction='steady',
+        iab_normalization='friction-factor',
+        iab_k=None,
+        iab_laminar_c_star=0.00476):
     """ MOC Main Function
 
     Parameters
@@ -135,6 +141,23 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
     friction: string, optional
         friction model, e.g., 'steady', 'quasi-steady', 'unsteady',
         by default 'steady'
+    iab_normalization : string, optional
+        coefficient normalization of the active 'unsteady' model:
+        'friction-factor' (default, k/(2g)) or 'momentum-source' (k/g).
+        Validated at entry in every friction mode; it changes the
+        calculations only when friction='unsteady'.
+    iab_k : float or None, optional
+        constant IAB coefficient used for the whole run; None (default)
+        keeps the Reynolds-dependent value, 0.0 removes the IAB source so
+        that 'unsteady' reduces to 'quasi-steady'. Validated at entry in
+        every friction mode; it changes the calculations only when
+        friction='unsteady'.
+    iab_laminar_c_star : float, optional
+        laminar shear-decay coefficient C*, default 0.00476; 0.000476 is
+        accepted for sensitivity studies. Validated at entry in every
+        friction mode, even when iab_k is supplied, but it does not enter
+        the calculation of k while iab_k is given; it changes the
+        calculations only when friction='unsteady'.
     kernel: KernelType, optional
         computational kernel used by MOC simulator. Three kernels are
         available: 'python', 'numba', 'cython'
@@ -145,6 +168,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
             Simulated network
     """
     warn_unsteady_legacy_deprecation(friction)
+    iab = build_iab_options(iab_normalization, iab_k, iab_laminar_c_star)
     
     logger.info("Running NUMBA MOCSimulator...")
     
@@ -335,6 +359,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
                     H_u, V_u, H_d, V_d,
                     pump, valve, friction, dVdt[pn], dVdx[pn],
                     dVdt_u, dVdx_u, dVdt_d, dVdx_d,
+                    iab=iab,
                 )
                 _record(pipe, ts, HN[pn], VN[pn],
                         record_velocity, record_flowrate, record_demand)
@@ -393,6 +418,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
                     l2, pipes, pump, valve, dt,
                     H_d, V_d, utype[pn], dtype[pn],
                     friction, dVdt[pn], dVdx[pn], dVdt_d, dVdx_d,
+                    iab=iab,
                 )
                 _record(pipe, ts, HN[pn], VN[pn],
                         record_velocity, record_flowrate, record_demand,
@@ -441,6 +467,7 @@ def MOCSimulator(tm, results_obj='results', friction='steady'):
                     l1, pipes, pump, valve, dt,
                     H_u, V_u, utype[pn], dtype[pn],
                     friction, dVdt[pn], dVdx[pn], dVdt_u, dVdx_u,
+                    iab=iab,
                 )
                 _record(pipe, ts, HN[pn], VN[pn],
                         record_velocity, record_flowrate, record_demand,

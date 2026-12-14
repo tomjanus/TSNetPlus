@@ -27,7 +27,13 @@ def precompile() -> None:
     dVdt = np.zeros(4, dtype=np.float64)
     _inner_steady(0.02, 0.3, 1000.0, 0.0, 0.1, H, V)
     _inner_quasisteady(0.3, 1000.0, 0.0, 1e-3, 0.1, H, V)
-    _inner_unsteady(0.3, 1000.0, 0.0, 1e-3, 0.1, H, V, dVdx, dVdt)
+    # Trailing arguments are the default IAB options: constant k unused,
+    # Reynolds-dependent coefficient, laminar C* = 0.00476, friction-factor
+    # normalization (factor 1.0).
+    _inner_unsteady(
+        0.3, 1000.0, 0.0, 1e-3, 0.1, H, V, dVdx, dVdt,
+        0.0, False, 0.00476, 1.0,
+    )
 
 
 __all__ = [
