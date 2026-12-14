@@ -22,10 +22,11 @@ calibration, where hundreds or thousands of simulations are run in sequence.
 How the speed-up was obtained
 =============================
 
-TSNetPlus does not change the physics. The MOC formulation, the friction
-models, the boundary conditions and the transient events are those of TSNet.
-The speed-up comes from restructuring the numerical kernels, and the kernel is
-now selectable at run time through :class:`tsnetplus.backends.ComputeBackend`:
+This page compares computational kernels, not friction formulations. TSNetPlus
+has revised friction options; see :doc:`transient` for their equations,
+assumptions, and limitations. The speed-up comes from restructuring the
+numerical kernels, and the kernel is now selectable at run time through
+:class:`tsnetplus.backends.ComputeBackend`:
 
 Optimised pure-Python kernel
 ----------------------------
