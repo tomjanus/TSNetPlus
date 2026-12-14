@@ -252,13 +252,145 @@ zero on the first step, which starts from steady initial conditions.
 
 .. math::
     C^* = \begin{cases}
-        0.00476, & Re \leq 2000,\\
+        C^*_{\mathrm{laminar}}, & Re \leq 2000,\\
         \dfrac{7.41}{Re^{\log_{10}(14.3/Re^{0.05})}}, & Re > 2000.
     \end{cases}
 
-The turbulent coefficient follows Vardy's shear-decay relation [VABR95]_.
-HAMMER's unsteady-friction guidance also describes this coefficient
-[HAMMER-UNSTEADY]_.
+Here :math:`C^*_{\mathrm{laminar}}` is set by ``iab_laminar_c_star`` and is
+``0.00476`` by default. The turbulent coefficient follows Vardy's shear-decay
+relation [VABR95]_. HAMMER's unsteady-friction guidance also describes this
+coefficient [HAMMER-UNSTEADY]_.
+
+**IAB normalization and parameters**
+
+The active ``unsteady`` model uses the friction-factor normalization by
+default:
+
+.. math::
+    J_u = \frac{k}{2g}
+    \left(
+    \frac{\partial V}{\partial t}
+    - a\,\operatorname{sign}(V)
+    \left|\frac{\partial V}{\partial x}\right|
+    \right).
+
+The ``iab_normalization`` argument also accepts ``"momentum-source"``. It
+changes only the prefactor to :math:`k/g`, twice the default value; it does not
+change the acceleration operator or stencil. The friction-factor form follows
+the Vítkovský sign-corrected formulation discussed by Abdeldayem et al.
+[ABDELDAYEM2021]_.
+
+The equations are not interchangeable without preserving their full
+conventions. Jensen et al. (2018) print a momentum-source equation and provide
+an appendix implementation whose coefficient, sign, and spatial-stencil
+details do not all agree with one another or with the friction-factor
+formulation [JENSEN2018]_. The ``"momentum-source"`` option is a prefactor-only
+sensitivity choice motivated by the printed momentum-source coefficient; it
+does not claim to reproduce Jensen et al.'s complete printed equation or
+appendix implementation. Neither a published expression nor agreement between
+software implementations establishes physical ground truth.
+
+By default, :math:`k=\sqrt{C^*}/2` is calculated from local Reynolds number.
+The following values are derived directly from the implemented Vardy relation;
+they are not experimental measurements or fitted calibration constants:
+
+.. list-table:: Formula-derived IAB coefficients
+   :header-rows: 1
+
+   * - Branch or Reynolds number
+     - :math:`C^*_{\mathrm{laminar}}`
+     - Derived :math:`k`
+   * - Laminar default (:math:`Re\leq2000`)
+     - 0.00476
+     - approximately 0.0345
+   * - Laminar sensitivity (:math:`Re\leq2000`)
+     - 0.000476
+     - approximately 0.0109
+   * - Turbulent (:math:`Re=10^4`)
+     - not used
+     - approximately 0.0167
+   * - Turbulent (:math:`Re=10^5`)
+     - not used
+     - approximately 0.00742
+   * - Turbulent (:math:`Re=10^6`)
+     - not used
+     - approximately 0.00370
+
+The default :math:`C^*=0.00476` follows the value in Jensen et al.'s appendix
+implementation; the paper's main-text equation prints the ten-times-smaller
+``0.000476`` [JENSEN2018]_. The alternate is available for sensitivity
+analysis, not because the discrepancy has been experimentally resolved.
+
+Use the run-level options as follows:
+
+* ``iab_normalization`` accepts only ``"friction-factor"`` (the default) or
+  ``"momentum-source"``.
+* ``iab_k=None`` (the default) uses the Reynolds-dependent value above. A
+  finite, non-negative real scalar overrides it with the same constant at every
+  pipe point and time step. In particular, ``iab_k=0.0`` removes the IAB
+  contribution, so active ``unsteady`` friction reduces to ``quasi-steady``
+  friction under otherwise identical settings.
+* ``iab_laminar_c_star`` must be a finite, positive real scalar. Its default is
+  ``0.00476``; ``0.000476`` is accepted as an alternative. It affects only the
+  laminar :math:`C^*` branch.
+
+All three IAB options are validated on every ``MOCSimulator`` call, regardless
+of the selected friction model. An invalid normalization, a non-finite or
+negative ``iab_k``, or a non-finite or non-positive
+``iab_laminar_c_star`` raises ``ValueError``. The scalar options must be real
+scalars; booleans and strings are rejected. This validation is separate from
+whether an option affects the calculation: the options change calculations
+only for ``friction="unsteady"``. The laminar :math:`C^*` value is still
+validated when ``iab_k`` is supplied, but in that case it does not enter the
+calculation of :math:`k`.
+
+For example, the default parameterization and the alternate normalization can
+be selected with:
+
+.. code:: python
+
+    tm = tsnetplus.simulation.MOCSimulator(
+        tm,
+        results_obj='Tnet3',
+        friction='unsteady',
+        iab_normalization='momentum-source',
+        iab_k=None,
+        iab_laminar_c_star=0.000476,
+    )
+
+Zhou, Elong, and Karney (2019) tested constant values of :math:`k` in a rapid
+filling experiment in a vertical pipe containing an entrapped air pocket. They
+report a value of about ``0.015`` as suitable for that case [ZHOU2019]_:
+
+.. list-table:: Case-specific empirical coefficients reported by Zhou et al. (2019)
+   :header-rows: 1
+
+   * - Experimental context
+     - Tested :math:`k` values
+     - Case-specific suggestion
+   * - Rapid filling of a vertical pipe with an entrapped air pocket
+     - 0, 0.005, 0.015, 0.03
+     - about 0.015
+
+These are conference-proceedings results for that experimental context, not a
+universal recommendation. The coefficient in Zhou et al.'s source equation
+uses a different normalization and sign convention from TSNet Plus's default
+friction-factor equation. Its values therefore cannot be copied directly into
+``iab_k`` under the default; first convert the coefficient using the complete
+source equation and verify the sign and stencil conventions. Do not infer a
+conversion from the coefficient alone.
+
+There is no universal calibrated constant :math:`k`. Duan et al.'s
+case-dependent assessment of unsteady-friction relevance in transient pipe
+flows also cautions against assuming that one IAB setting is equally
+representative across events [DUAN2017]_. Empirical values depend on the
+equation convention and experimental system [BERGANT2001]_, [ZHOU2019]_.
+Retain the Reynolds-dependent Vardy default when there are no measured data
+from a comparable event. Use a constant ``iab_k`` override only when calibrating
+against measurements from a comparable event with the same equation
+normalization, sign operator, and spatial stencil. Record the calibration data,
+pipe and flow conditions, fitted value, and uncertainty; do not present a
+case-specific fit as a transferable material property.
 
 The transient compatibility equations integrate this source over a time step:
 its velocity increment is :math:`g\Delta t J_u`. The characteristic's own
@@ -279,22 +411,17 @@ The API selector is the ``friction`` argument to
 
 The former implementation remains available as
 ``friction="unsteady_legacy"`` for reproducing older TSNet Plus simulations.
-Selecting it emits a ``DeprecationWarning``. It retains the former
-empirical quasi-steady factor, acceleration sign, and unintegrated IAB term; it
-is scientifically superseded and should not be selected for new analyses.
+Selecting it emits a ``DeprecationWarning``. It retains the former empirical
+quasi-steady factor, acceleration sign, and unintegrated IAB term. The new IAB
+options are validated on the call but do not alter the legacy calculations;
+use ``"unsteady"`` for the active formulation.
 
-This implementation adopts the laminar coefficient :math:`C^*=0.00476` from
-the appendix implementation by Jensen et al. (2018), which is also used in the
-TSNet Plus reference implementation [JENSEN2018]_. The main-text equation in
-that paper prints
-:math:`0.000476`, a factor of ten smaller; this implementation follows the
-appendix value. This is a software/modeling choice, not evidence that the IAB
-model is experimentally accurate for every pipe or transient. The IAB model is
-local in time and space and does not include convolution-based frequency
-dependence, wall viscoelasticity, or experimental calibration
-[ABDELDAYEM2021]_, [ZIELKE1968]_.
-Model selection remains application-specific; see Bentley's transient-friction
-selection guidance [HAMMER-SELECT]_.
+The IAB model is local in time and space. It does not include
+convolution-based frequency dependence, pipe-wall viscoelasticity, or
+cavitation/column separation; these phenomena are outside this friction
+model's scope [ABDELDAYEM2021]_, [DUAN2017]_, [ZIELKE1968]_. Model selection
+remains application-specific; see Bentley's transient-friction selection
+guidance [HAMMER-SELECT]_.
 
 Run the formula and maintained-kernel regression tests from the repository root
 with:

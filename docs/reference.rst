@@ -53,3 +53,7 @@ Reference
 .. [BERGANT2001] Bergant, A., Simpson, A. R., and Vítkovský, J. P. (2001). “Developments in Unsteady Pipe Flow Friction Modelling.” *Journal of Hydraulic Research*, 39(3), 249–257. https://doi.org/10.1080/00221680109499828
 
 .. [ZIELKE1968] Zielke, W. (1968). “Frequency-Dependent Friction in Transient Pipe Flow.” *Journal of Basic Engineering*, 90(1), 109–115. https://doi.org/10.1115/1.3605049
+
+.. [DUAN2017] Duan, H. F., Meniconi, S., Lee, P. J., Brunone, B., and Ghidaoui, M. S. (2017). “Local and integral energy-based evaluation for the unsteady friction relevance in transient pipe flows.” *Journal of Hydraulic Engineering*, 143(7), 04017015. https://doi.org/10.1061/(ASCE)HY.1943-7900.0001304
+
+.. [ZHOU2019] Zhou, L., Elong, A. J., and Karney, B. W. (2019). “Unsteady Friction in a Rapid Filling Pipeline with Trapped Air.” *Proceedings of the 38th IAHR World Congress*, 3386–3393. https://doi.org/10.3850/38WC092019-1818
