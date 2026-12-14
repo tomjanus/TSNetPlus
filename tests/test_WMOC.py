@@ -88,12 +88,13 @@ def _first_step_valve_head(
         == "momentum-source"
         else 1.0
     )
+    gravity = 9.8 if backend == ComputeBackend.ORIGINAL else 9.81
     expected_iab_head_increment = (
         normalization
         * k
         * pipe.wavev**2
         * TIME_STEP
-        / (2.0 * 9.81)
+        / (2.0 * gravity)
         * math.copysign(1.0, velocity_at_valve)
         * abs(spatial_acceleration)
     )
