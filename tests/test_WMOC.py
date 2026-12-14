@@ -6,6 +6,7 @@ quickly.
 """
 
 import importlib.util
+import math
 from pathlib import Path
 
 import numpy as np
@@ -45,6 +46,63 @@ def run_simulation(kernel: ComputeBackend, friction: str = "steady", **iab_optio
 def _head(kernel: ComputeBackend, friction: str, **iab_options) -> np.ndarray:
     tm = run_simulation(kernel, friction, **iab_options)
     return np.asarray(tm.get_node("2").head, dtype=float)
+
+
+def _first_step_valve_head(
+    backend: ComputeBackend, friction: str = "unsteady", **iab_options
+) -> tuple[float, float]:
+    """Return public valve head and the equation-derived IAB head increment."""
+    tm = tsnetplus.network.TransientModel(NETWORK)
+    tm.set_wavespeed(1200.0)
+    tm.set_time(0.1, TIME_STEP)
+    tm = tsnetplus.simulation.initialize(tm, 0.0, "PDD", backend)
+    pipe = next(pipe for _, pipe in tm.pipes() if pipe.name == "2")
+
+    velocity = np.linspace(0.1, 0.5, len(pipe.initial_velocity))
+    head = np.full_like(pipe.initial_head, 100.0)
+    pipe.initial_velocity = velocity
+    pipe.initial_head = head
+
+    # Independent first-step oracle from docs/transient.rst: at the terminal
+    # valve, the compatibility equation adds the integrated IAB gradient to
+    # the quasi-steady Darcy increment. The first temporal acceleration is
+    # zero; the spatial derivative follows from the prescribed initial profile.
+    velocity_upstream = velocity[-2]
+    velocity_at_valve = velocity[-1]
+    spatial_acceleration = (
+        velocity_at_valve - velocity_upstream
+    ) / (pipe.length / pipe.number_of_segments)
+    reynolds = abs(velocity_at_valve) * pipe.diameter / 1.004e-6
+    if reynolds <= 2000.0:
+        c_star = iab_options.get("iab_laminar_c_star", 0.00476)
+    else:
+        c_star = 7.41 / reynolds ** math.log10(
+            14.3 / reynolds**0.05
+        )
+    k = iab_options.get("iab_k")
+    if k is None:
+        k = math.sqrt(c_star) / 2.0
+    normalization = (
+        2.0
+        if iab_options.get("iab_normalization", "friction-factor")
+        == "momentum-source"
+        else 1.0
+    )
+    expected_iab_head_increment = (
+        normalization
+        * k
+        * pipe.wavev**2
+        * TIME_STEP
+        / (2.0 * 9.81)
+        * math.copysign(1.0, velocity_at_valve)
+        * abs(spatial_acceleration)
+    )
+
+    tm = tsnetplus.simulation.MOCSimulator(
+        tm, "no", friction, backend, **iab_options
+    )
+    actual_head = float(np.asarray(tm.get_node("3").head, dtype=float)[1])
+    return actual_head, expected_iab_head_increment
 
 
 def test_package_metadata():
@@ -225,25 +283,38 @@ def test_explicit_default_iab_options_reproduce_the_default_unsteady_run():
 
 
 @pytest.mark.parametrize("backend", _available_backends())
-def test_momentum_source_normalization_changes_the_transient_response(backend):
-    """The alternative prefactor is reachable end to end through the API."""
-    default = _head(backend, "unsteady")
-    momentum = _head(
-        backend, "unsteady", iab_normalization="momentum-source"
+def test_momentum_source_normalization_matches_documented_transient_equation(
+    backend,
+):
+    """The documented factor of two holds through each public backend."""
+    quasi_steady, _ = _first_step_valve_head(backend, "quasi-steady")
+    default, expected_default_increment = _first_step_valve_head(backend)
+    momentum, expected_momentum_increment = _first_step_valve_head(
+        backend, iab_normalization="momentum-source"
     )
 
-    assert np.isfinite(momentum).all()
-    assert not np.allclose(momentum, default, rtol=0.0, atol=1e-9)
+    assert default - quasi_steady == pytest.approx(
+        expected_default_increment, rel=1e-3, abs=2e-5
+    )
+    assert momentum - quasi_steady == pytest.approx(
+        expected_momentum_increment, rel=1e-3, abs=2e-5
+    )
+    assert expected_momentum_increment == pytest.approx(
+        2.0 * expected_default_increment
+    )
 
 
 @pytest.mark.parametrize("backend", _available_backends())
-def test_constant_iab_k_changes_the_transient_response(backend):
-    """A run-level constant k is applied by the active unsteady model."""
-    default = _head(backend, "unsteady")
-    constant = _head(backend, "unsteady", iab_k=0.015)
+def test_constant_iab_k_matches_documented_transient_equation(backend):
+    """A constant run-level k matches the first-step equation in each backend."""
+    quasi_steady, _ = _first_step_valve_head(backend, "quasi-steady")
+    constant, expected_constant_increment = _first_step_valve_head(
+        backend, iab_k=0.015
+    )
 
-    assert np.isfinite(constant).all()
-    assert not np.allclose(constant, default, rtol=0.0, atol=1e-9)
+    assert constant - quasi_steady == pytest.approx(
+        expected_constant_increment, rel=1e-3, abs=2e-5
+    )
 
 
 def test_unsteady_legacy_ignores_the_iab_options():
