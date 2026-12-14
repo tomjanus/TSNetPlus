@@ -17,6 +17,11 @@ import warnings
 from numba import njit
 from ..constants import KINEMATIC_VISCOSITY, ST_GRAVITY
 from ..custom_exceptions import InvalidFrictionModelError
+from ..friction import (
+    IABOptions,
+    iab_coefficient,
+    resolve_iab_options,
+)
 
 
 def calculate_Re_number(V: float, D: float, nu: float = KINEMATIC_VISCOSITY) -> float:
@@ -77,7 +82,14 @@ def quasi_steady_friction_factor(Re: float, KD: float) -> float:
     return x1 + r * (x2 + r * (x3 + r * x4))
 
 
-def unsteady_friction(Re: float, dVdt: float, dVdx: float, V: float, a: float) -> float:
+def unsteady_friction(
+    Re: float,
+    dVdt: float,
+    dVdx: float,
+    V: float,
+    a: float,
+    iab: IABOptions | None = None,
+) -> float:
     """Return the Vítkovský-modified Brunone head-loss gradient [m/m].
 
     Parameters
@@ -92,19 +104,18 @@ def unsteady_friction(Re: float, dVdt: float, dVdx: float, V: float, a: float) -
         velocity
     a : float
         wave speed
+    iab : IABOptions, optional
+        run-level IAB parameterization (normalization, constant k, laminar
+        C*); ``None`` keeps the documented defaults
 
     Returns
     -------
     Ju : float
         friction head-loss gradient (dimensionless)
     """
-
-    if Re <= 2000.0:
-        C = 0.00476
-    else:
-        C = 7.41 / Re**(np.log10(14.3 / Re**0.05))
-    k = np.sqrt(C) / 2.0
-    return k / (2.0 * ST_GRAVITY) * (
+    options = resolve_iab_options(iab)
+    k = iab_coefficient(Re, options)
+    return options.normalization_factor * k / (2.0 * ST_GRAVITY) * (
         dVdt - a * np.sign(V) * np.abs(dVdx)
     )
 
@@ -131,7 +142,8 @@ def cal_friction(
         dVdt: float,
         dVdx: float,
         a: float,
-        tol: float = 1.0) -> float:
+        tol: float = 1.0,
+        iab: IABOptions | None = None) -> float:
     """ Calculate friction term
 
     Parameters
@@ -180,7 +192,7 @@ def cal_friction(
         else:
             f = quasi_steady_friction_factor(Re, KD)
             Js = f * dt / (2.0 * D) * V * abs(V)
-        Ju = unsteady_friction(Re, dVdt, dVdx, V, a)
+        Ju = unsteady_friction(Re, dVdt, dVdx, V, a, iab=iab)
         return Js + ST_GRAVITY * dt * Ju
     if friction == "unsteady_legacy":
         if Re < tol:
@@ -197,7 +209,7 @@ def cal_friction(
 
 
 def cal_Cs( link1, link2, H1, V1, H2, V2, s1, s2, dt,
-            friction, dVdx1, dVdx2, dVdt1, dVdt2):
+            friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=None):
     """Calculate coefficients for MOC characteristic lines
 
     Parameters
@@ -267,7 +279,7 @@ def cal_Cs( link1, link2, H1, V1, H2, V2, s1, s2, dt,
     for i in range(len(link1)):
         # J = f1[i]*dt/2./D1[i]*V1[i]*abs(V1[i])
         J = cal_friction(friction, f1[i], D1[i], V1[i], KD1[i],
-            dt, dVdt1[i], dVdx1[i], a1[i])
+            dt, dVdt1[i], dVdx1[i], a1[i], iab=iab)
         C1[i,0] = s1[i]*V1[i] + ST_GRAVITY/a1[i]*H1[i] - s1[i]*J + ST_GRAVITY/a1[i]* dt *V1[i]*theta1[i]
         C1[i,1] = ST_GRAVITY/a1[i]
 
@@ -288,7 +300,7 @@ def cal_Cs( link1, link2, H1, V1, H2, V2, s1, s2, dt,
     for i in range(len(link2)):
         # J = f2[i]*dt/2./D2[i]*V2[i]*abs(V2[i])
         J = cal_friction(friction, f2[i], D2[i], V2[i], KD2[i],
-            dt, dVdt2[i], dVdx2[i], a2[i])
+            dt, dVdt2[i], dVdx2[i], a2[i], iab=iab)
         C2[i,0] = s2[i]*V2[i] + ST_GRAVITY/a2[i]*H2[i] - s2[i]* J + ST_GRAVITY/a2[i]* dt *V2[i]*theta2[i]
         C2[i,1] = ST_GRAVITY/a2[i]
 
@@ -418,7 +430,21 @@ def inner_node_quasisteady(link, H0, V0, dt):
 # ---------------------------------------------------------------------------
 
 @njit(cache=True, fastmath=True)
-def _inner_unsteady(D, a, theta, KD, dt, H0, V0, dVdx, dVdt):
+def _inner_unsteady(
+    D,
+    a,
+    theta,
+    KD,
+    dt,
+    H0,
+    V0,
+    dVdx,
+    dVdt,
+    iab_k=0.0,
+    use_iab_k=False,
+    laminar_c_star=0.00476,
+    momentum_factor=1.0,
+):
     n = H0.shape[0]
     HP = np.empty(n - 2)
     VP = np.empty(n - 2)
@@ -441,12 +467,15 @@ def _inner_unsteady(D, a, theta, KD, dt, H0, V0, dVdx, dVdt):
             f = quasi_steady_friction_factor(Re1, KD)
             Js1 = f * cD * V1 * abs(V1)
         sV1 = 1.0 if V1 > 0 else (-1.0 if V1 < 0 else 0.0)
-        if Re1 <= 2000.0:
-            C1v = 0.00476
+        if use_iab_k:
+            k1 = iab_k
         else:
-            C1v = 7.41 / Re1 ** (np.log10(14.3 / Re1 ** 0.05))
-        k1 = np.sqrt(C1v) * 0.5
-        Ju1 = k1 * dt * 0.5 * (dVdt1 - a * sV1 * abs(dVdx1))
+            if Re1 <= 2000.0:
+                C1v = laminar_c_star
+            else:
+                C1v = 7.41 / Re1 ** (np.log10(14.3 / Re1 ** 0.05))
+            k1 = np.sqrt(C1v) * 0.5
+        Ju1 = momentum_factor * k1 * dt * 0.5 * (dVdt1 - a * sV1 * abs(dVdx1))
         J1 = Js1 + Ju1
 
         # -- C- side ----
@@ -457,12 +486,15 @@ def _inner_unsteady(D, a, theta, KD, dt, H0, V0, dVdx, dVdt):
             f = quasi_steady_friction_factor(Re2, KD)
             Js2 = f * cD * V2 * abs(V2)
         sV2 = 1.0 if V2 > 0 else (-1.0 if V2 < 0 else 0.0)
-        if Re2 <= 2000.0:
-            C2v = 0.00476
+        if use_iab_k:
+            k2 = iab_k
         else:
-            C2v = 7.41 / Re2 ** (np.log10(14.3 / Re2 ** 0.05))
-        k2 = np.sqrt(C2v) * 0.5
-        Ju2 = k2 * dt * 0.5 * (dVdt2 - a * sV2 * abs(dVdx2))
+            if Re2 <= 2000.0:
+                C2v = laminar_c_star
+            else:
+                C2v = 7.41 / Re2 ** (np.log10(14.3 / Re2 ** 0.05))
+            k2 = np.sqrt(C2v) * 0.5
+        Ju2 = momentum_factor * k2 * dt * 0.5 * (dVdt2 - a * sV2 * abs(dVdx2))
         J2 = Js2 + Ju2
 
         C00 = V1 + ga * H1 - J1 + gadt_theta * V1
@@ -529,7 +561,7 @@ def _inner_unsteady_legacy(D, a, theta, KD, dt, H0, V0, dVdx, dVdt):
     return HP, VP
 
 
-def inner_node_unsteady(link, H0, V0, dt, dVdx, dVdt):
+def inner_node_unsteady(link, H0, V0, dt, dVdx, dVdt, iab=None):
     """Inner boundary MOC using C+ and C- characteristic curve with unsteady friction
 
     Parameters
@@ -546,6 +578,9 @@ def inner_node_unsteady(link, H0, V0, dt, dVdx, dVdt):
         List of convective instantaneous acceleration
     dVdt : list
         List of local instantaneous acceleration
+    iab : IABOptions, optional
+        run-level IAB parameterization of the active unsteady model;
+        ``None`` keeps the documented defaults
     Returns
     -------
     HP : float
@@ -557,10 +592,15 @@ def inner_node_unsteady(link, H0, V0, dt, dVdx, dVdt):
     V0 = np.ascontiguousarray(V0, dtype=np.float64)
     dVdx = np.ascontiguousarray(dVdx, dtype=np.float64)
     dVdt = np.ascontiguousarray(dVdt, dtype=np.float64)
+    options = resolve_iab_options(iab)
     return _inner_unsteady(
         link.diameter, link.wavev, link.theta,
         getattr(link, "quasi_steady_roughness_height", link.roughness_height),
         dt, H0, V0, dVdx, dVdt,
+        0.0 if options.k is None else float(options.k),
+        options.k is not None,
+        options.laminar_c_star,
+        options.normalization_factor,
     )
 
 
@@ -576,7 +616,7 @@ def inner_node_unsteady_legacy(link, H0, V0, dt, dVdx, dVdt):
     )
 
 def valve_node(KL_inv, link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
-                friction, dVdx1, dVdx2, dVdt1, dVdt2):
+                friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=None):
     """Inline valve node MOC calculation
 
     Parameters
@@ -637,7 +677,7 @@ def valve_node(KL_inv, link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
         dVdx2 = [dVdx2]; dVdt2 = [dVdt2]
 
     A1, A2, C1, C2 = cal_Cs(link1, link2, H1, V1, H2, V2, s1, s2, dt,
-            friction, dVdx1, dVdx2, dVdt1, dVdt2)
+            friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=iab)
 
     # parameters of the quadratic polynomial
     aq = 1
@@ -691,7 +731,7 @@ def valve_node(KL_inv, link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
 
 
 def pump_node(pumpc,link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
-                friction, dVdx1, dVdx2, dVdt1, dVdt2):
+                friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=None):
     """ Inline pump node MOC calculation
 
     Parameters
@@ -754,7 +794,7 @@ def pump_node(pumpc,link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
         dVdx2 = [dVdx2]; dVdt2 = [dVdt2]
 
     A1, A2, C1, C2 = cal_Cs( link1, link2, H1, V1, H2, V2, s1, s2, dt,
-            friction, dVdx1, dVdx2, dVdt1, dVdt2)
+            friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=iab)
 
     # pump power function
     ap, bp, cp = pumpc[0]
@@ -823,7 +863,7 @@ def pump_node(pumpc,link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
     return HP, VP
 
 def source_pump(pump, link2, H2, V2, dt, s2,
-                friction, dVdx2, dVdt2):
+                friction, dVdx2, dVdt2, iab=None):
     """Source Pump boundary MOC calculation
 
     Parameters
@@ -864,7 +904,7 @@ def source_pump(pump, link2, H2, V2, dt, s2,
         dVdx2 = [dVdx2]; dVdt2 = [dVdt2]
 
     _, A2, _, C2 = cal_Cs( link2, link2, H2, V2, H2, V2, s2, s2, dt,
-            friction, dVdx2, dVdx2, dVdt2, dVdt2)
+            friction, dVdx2, dVdx2, dVdt2, dVdt2, iab=iab)
 
     # pump power function
     ap, bp, cp = pumpc
@@ -902,7 +942,7 @@ def source_pump(pump, link2, H2, V2, dt, s2,
 
 
 def valve_end(H1, V1, V, nn, a, f, D, dt,
-             KD, friction, dVdx2, dVdt2):
+             KD, friction, dVdx2, dVdt2, iab=None):
     """ End Valve boundary MOC calculation
 
     Parameters
@@ -935,7 +975,7 @@ def valve_end(H1, V1, V, nn, a, f, D, dt,
         List of local instantaneous acceleration on the
         C- characteristic curve
     """
-    J = cal_friction(friction, f, D, V, KD, dt, dVdt2, dVdx2, a)
+    J = cal_friction(friction, f, D, V, KD, dt, dVdt2, dVdx2, a, iab=iab)
     if nn == 0 :
         # HP = H1 + a/ST_GRAVITY*(V - V1) + a/ST_GRAVITY*f*dt/(2.*D)*V1*abs(V1)
         HP = H1 + a/ST_GRAVITY*(V - V1) + a/ST_GRAVITY*J
@@ -946,7 +986,7 @@ def valve_end(H1, V1, V, nn, a, f, D, dt,
     return HP,VP
 
 def dead_end(linkp, H1, V1, elev, nn, a, f, D, dt,
-            KD, friction, dVdx1, dVdt1):
+            KD, friction, dVdx1, dVdt1, iab=None):
     """Dead end boundary MOC calculation with pressure dependant demand
 
     Parameters
@@ -983,7 +1023,7 @@ def dead_end(linkp, H1, V1, elev, nn, a, f, D, dt,
     """
 
     A = np.pi/4. * linkp.diameter**2.
-    J = cal_friction(friction, f, D, V1, KD, dt, dVdt1, dVdx1, a)
+    J = cal_friction(friction, f, D, V1, KD, dt, dVdt1, dVdx1, a, iab=iab)
     velocity_friction = (
         f * dt / (2.0 * D) * V1 * abs(V1)
         if friction == "unsteady_legacy"
@@ -1052,7 +1092,7 @@ The results might not be accurate.")
     return HP,VP
 
 def rev_end( H2, V2, H, nn, a, f, D, dt,
-            KD, friction, dVdx2, dVdt2):
+            KD, friction, dVdx2, dVdt2, iab=None):
     """Reservoir/ Tank boundary MOC calculation
 
     Parameters
@@ -1085,7 +1125,7 @@ def rev_end( H2, V2, H, nn, a, f, D, dt,
         List of local instantaneous acceleration on the
         C- characteristic curve
     """
-    J = cal_friction(friction, f, D, V2, KD, dt, dVdt2, dVdx2, a)
+    J = cal_friction(friction, f, D, V2, KD, dt, dVdt2, dVdx2, a, iab=iab)
     if nn == 0 :
         VP = V2 + ST_GRAVITY/a*(H - H2) - J
         HP = H
@@ -1096,7 +1136,7 @@ def rev_end( H2, V2, H, nn, a, f, D, dt,
 
 def add_leakage(emitter_coef, block_per, link1, link2, elev,
                  H1, V1, H2, V2, dt, nn, s1, s2,
-                 friction, dVdx1=0, dVdx2=0, dVdt1=0, dVdt2=0):
+                 friction, dVdx1=0, dVdx2=0, dVdt1=0, dVdt2=0, iab=None):
     r"""Leakage Node MOC calculation
 
     Parameters
@@ -1161,7 +1201,7 @@ def add_leakage(emitter_coef, block_per, link1, link2, elev,
         dVdx2 = [dVdx2]; dVdt2 = [dVdt2]
 
     A1, A2, C1, C2 = cal_Cs(link1, link2, H1, V1, H2, V2, s1, s2, dt,
-            friction, dVdx1, dVdx2, dVdt1, dVdt2)
+            friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=iab)
 
     a = np.dot(C1[:,0], A1) + np.dot(C2[:,0],A2)
     b = np.dot(C1[:,1], A1) + (1-block_per)*np.dot(C2[:,1],A2)
@@ -1191,7 +1231,7 @@ def add_leakage(emitter_coef, block_per, link1, link2, elev,
 
 
 def surge_tank(tank, link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
-                friction, dVdx1, dVdx2, dVdt1, dVdt2):
+                friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=None):
 
     """Surge tank node MOC calculation
 
@@ -1256,7 +1296,7 @@ def surge_tank(tank, link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
         dVdx2 = [dVdx2]; dVdt2 = [dVdt2]
 
     A1, A2, C1, C2 = cal_Cs(link1, link2, H1, V1, H2, V2, s1, s2, dt,
-            friction, dVdx1, dVdx2, dVdt1, dVdt2)
+            friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=iab)
 
     As, z, Qs = tank
     at = 2.* As/dt
@@ -1278,7 +1318,7 @@ def surge_tank(tank, link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
     
 
 def air_chamber(tank, link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
-                friction, dVdx1, dVdx2, dVdt1, dVdt2):
+                friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=None):
 
     """Surge tank node MOC calculation
 
@@ -1345,7 +1385,7 @@ def air_chamber(tank, link1, link2, H1, V1, H2, V2, dt, nn, s1, s2,
         dVdx2 = [dVdx2]; dVdt2 = [dVdt2]
 
     A1, A2, C1, C2 = cal_Cs(link1, link2, H1, V1, H2, V2, s1, s2, dt,
-            friction, dVdx1, dVdx2, dVdt1, dVdt2)
+            friction, dVdx1, dVdx2, dVdt1, dVdt2, iab=iab)
     # parameters
     Hb = 10.3 # barometric pressure head
     m = 1.2
