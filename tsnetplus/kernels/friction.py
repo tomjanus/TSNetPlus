@@ -57,7 +57,11 @@ DEFAULT_IAB_OPTIONS = IABOptions()
 
 def _validate_iab_scalar(value: float, name: str, *, allow_zero: bool) -> float:
     """Return a validated finite real-valued IAB scalar."""
-    if isinstance(value, (bool, np.bool_, str)) or not hasattr(value, "__float__"):
+    if (
+        isinstance(value, (bool, np.bool_, str, np.ndarray))
+        or np.ndim(value) != 0
+        or not hasattr(value, "__float__")
+    ):
         raise ValueError(f"{name} must be a finite real scalar")
     try:
         numeric_value = float(value)
