@@ -199,6 +199,69 @@ def test_unsteady_python_and_reference_kernels_agree():
         )
 
 
+@pytest.mark.parametrize("backend", [
+    ComputeBackend.PYTHON,
+    ComputeBackend.ORIGINAL,
+    *([ComputeBackend.NUMBA] if importlib.util.find_spec("numba") else []),
+])
+def test_unsteady_spatial_secants_use_the_current_known_velocity(backend, monkeypatch):
+    """Each update's interval secants belong to the velocity it receives."""
+    import importlib
+
+    simulator_module = importlib.import_module(
+        {
+            ComputeBackend.PYTHON: "tsnetplus.kernels.python.simulator",
+            ComputeBackend.ORIGINAL: "tsnetplus.kernels.python_original.simulator",
+            ComputeBackend.NUMBA: "tsnetplus.kernels.numba.simulator",
+        }[backend]
+    )
+    tm = tsnetplus.network.TransientModel(NETWORK)
+    tm.set_wavespeed(1200.0)
+    tm.set_time(0.11, TIME_STEP)
+    tm = tsnetplus.simulation.initialize(tm, 0.0, "PDD", backend)
+    pipe = next(pipe for _, pipe in tm.pipes() if pipe.name == "2")
+    pipe.initial_velocity = np.linspace(-0.2, 0.4, len(pipe.initial_velocity)) ** 2
+    pipe.initial_head = np.full_like(pipe.initial_head, 100.0)
+
+    updates = []
+
+    def observe_call(kind, *args, **kwargs):
+        if args[0] is pipe:
+            if kind == "inner_pipe":
+                velocity, secants = args[9], args[20]
+            elif kind == "left_boundary":
+                velocity, secants = args[5], args[17]
+            else:
+                velocity, secants = args[3], args[17]
+            updates.append((velocity.copy(), secants.copy()))
+        return originals[kind](*args, **kwargs)
+
+    originals = {
+        kind: getattr(simulator_module, kind)
+        for kind in ("inner_pipe", "left_boundary", "right_boundary")
+    }
+    for kind in originals:
+        monkeypatch.setattr(
+            simulator_module,
+            kind,
+            lambda *args, _kind=kind, **kwargs: observe_call(
+                _kind, *args, **kwargs
+            ),
+        )
+    tsnetplus.simulation.MOCSimulator(tm, "no", "unsteady", backend)
+
+    assert len(updates) >= 2
+    spacing = pipe.length / pipe.number_of_segments
+    assert not np.allclose(updates[0][0], updates[1][0])
+    for known_velocity, supplied_secants in updates:
+        np.testing.assert_allclose(
+            supplied_secants,
+            np.diff(known_velocity) / spacing,
+            rtol=1e-13,
+            atol=1e-13,
+        )
+
+
 @pytest.mark.parametrize(
     ("backend", "expected_last_head"),
     [
