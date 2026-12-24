@@ -478,7 +478,11 @@ def MOCSimulator(
             for pipe in pipes:
                 pn = pipe.id - 1
                 dVdt[pn] = (VN[pn] - V[pn]) / dt
-                dVdx[pn] = np.diff(V[pn]) / (pipe.length / pipe.number_of_segments)
+                # Preserve legacy-mode timing for reproducible old runs.
+                spatial_velocity = VN[pn] if friction == 'unsteady' else V[pn]
+                dVdx[pn] = np.diff(spatial_velocity) / (
+                    pipe.length / pipe.number_of_segments
+                )
         
         H, HN = HN, H
         V, VN = VN, V
@@ -938,7 +942,9 @@ def MOCSimulatorOld(
             # only for unsteady friction factor
             if friction == 'unsteady':
                 dVdt[pn] = (VN[pn] - V[pn] )/dt
-                dVdx[pn] =  np.diff(V[pn])/(pipe.length/pipe.number_of_segments)
+                dVdx[pn] = np.diff(VN[pn]) / (
+                    pipe.length / pipe.number_of_segments
+                )
             H[pn] = HN[pn]
             V[pn] = VN[pn]
 
